@@ -1,4 +1,17 @@
 {
+    "graph": {
+        "entry": "intro.start",
+        "exits": [
+            "chapter_one"
+        ],
+        "nodes": [
+            "intro.start",
+            "intro.focus_choice",
+            "intro.outline",
+            "intro.character",
+            "intro.join"
+        ]
+    },
     "$schema": "zerith/scene",
     "commands": [
         {
@@ -139,19 +152,6 @@
             "type": "jump"
         }
     ],
-    "graph": {
-        "entry": "intro.start",
-        "exits": [
-            "chapter_one"
-        ],
-        "nodes": [
-            "intro.start",
-            "intro.focus_choice",
-            "intro.outline",
-            "intro.character",
-            "intro.join"
-        ]
-    },
     "id": "intro",
     "localeNamespace": "scene.intro",
     "schemaVersion": 2

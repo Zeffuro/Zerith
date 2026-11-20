@@ -1,3 +1,5 @@
+import { dialogueCueAssets } from '@zeffuro/zerith-core/utils/ContentCompiler';
+
 import type { ScriptPath } from '../../utils/scriptPathUtilities';
 import type {
     InferredVariableType,
@@ -67,9 +69,15 @@ export function scanCommandReferences(
         }
     }
 
-    if (commandType === 'dialogue' && typeof command.text === 'string') {
-        for (const variableName of extractTemplateVariables(command.text)) {
-            pushVariableRead(result.variables, variableName, location);
+    if (commandType === 'dialogue') {
+        if (typeof command.text === 'string') {
+            for (const variableName of extractTemplateVariables(command.text)) pushVariableRead(result.variables, variableName, location);
+        }
+        for (const { assetUrl, index } of dialogueCueAssets(command.presentation)) {
+            const reference = { ...location, path: [...path, 'presentation', 'cues', index, 'effect', 'assetUrl'] };
+            pushListReference(result.assets, assetUrl, reference);
+            const normalized = normalizeAssetReference(assetUrl);
+            if (normalized) pushListReference(result.assetFiles, normalized, reference);
         }
     }
 

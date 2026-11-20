@@ -1,14 +1,20 @@
-import type { EvidenceItem, Serializable } from '@zeffuro/zerith-core';
+import type { AudioInventory, Engine, EvidenceItem, Serializable } from '@zeffuro/zerith-core';
 import type { CSSProperties } from 'react';
 
+import { readAudioInventory } from '@zeffuro/zerith-core';
 import { Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { useEngineBridgeStore } from '../../store/useEngineBridgeStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { editorTheme as t } from '../../theme/editorTheme';
+import { AuthorTestControls } from './AuthorTestControls';
+import { NarrativeInspector } from './NarrativeInspector';
+import { ReadProgressPanel } from './ReadProgressPanel';
+import { SourceDebugControls } from './SourceDebugControls';
 
 type RuntimeSnapshot = {
+    audioInventory: AudioInventory | undefined;
     background: string | undefined;
     bgmCommandUrl: string | undefined;
     bgmResolvedUrl: string | undefined;
@@ -28,6 +34,7 @@ type RuntimeSnapshot = {
         sfxVolume: number;
         voiceVolume: number;
     };
+    weather: Record<string, unknown>;
 };
 
 type TimelineEntry = {
@@ -44,12 +51,13 @@ const MAX_TIMELINE_ENTRIES = 120;
 export function RuntimeMonitorPanel() {
     const uiScale = useSettingsStore((state) => state.uiScale);
     const engine = useEngineBridgeStore((state) => state.engine);
-    const [snapshot, setSnapshot] = useState<RuntimeSnapshot | undefined>();
+    const [observation, setObservation] = useState<{ engine: Engine; snapshot: RuntimeSnapshot }>();
+    const snapshot = observation?.engine === engine ? observation?.snapshot : undefined;
     const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
 
     const signatureReference = useRef('');
     const timelineIdReference = useRef(0);
-    const previousSnapshotReference = useRef<RuntimeSnapshot | undefined>(snapshot);
+    const previousSnapshotReference = useRef<RuntimeSnapshot | undefined>(undefined);
 
     const appendTimeline = (kind: TimelineKind, text: string) => {
         timelineIdReference.current += 1;
@@ -66,14 +74,13 @@ export function RuntimeMonitorPanel() {
     };
 
     useEffect(() => {
-        if (!engine) {
-            signatureReference.current = '';
-            previousSnapshotReference.current = undefined;
-            return;
-        }
+        signatureReference.current = '';
+        previousSnapshotReference.current = undefined;
+        if (!engine) return;
 
         const pull = () => {
             const next: RuntimeSnapshot = {
+                audioInventory: readAudioInventory(engine.audio),
                 background: engine.stateManager.system.background,
                 bgmCommandUrl: engine.stateManager.system.bgm,
                 bgmResolvedUrl: engine.audio.currentBgmUrl,
@@ -93,6 +100,7 @@ export function RuntimeMonitorPanel() {
                     sfxVolume: engine.audio.sfxVolume,
                     voiceVolume: engine.audio.voiceVolume,
                 },
+                weather: engine.stateManager.system.weather,
             };
 
             const nextSignature = JSON.stringify(next);
@@ -119,7 +127,7 @@ export function RuntimeMonitorPanel() {
             }
 
             previousSnapshotReference.current = next;
-            setSnapshot(next);
+            setObservation({ engine, snapshot: next });
         };
 
         pull();
@@ -158,7 +166,10 @@ export function RuntimeMonitorPanel() {
     }, [engine]);
 
     if (!engine || !snapshot) {
-        return <div style={{ color: t.text.faint, fontStyle: 'italic', padding: `${12 * uiScale}px` }}>Game preview not running.</div>;
+        return <div style={{ display: 'grid', gap: 10 * uiScale, padding: 12 * uiScale }}>
+            <div style={{ color: t.text.faint, fontStyle: 'italic' }}>Game preview not running.</div>
+            <ReadProgressPanel uiScale={uiScale} />
+        </div>;
     }
 
     return (
@@ -176,11 +187,15 @@ export function RuntimeMonitorPanel() {
                 padding: `${10 * uiScale}px`,
             }}
         >
+            <SourceDebugControls engine={engine} uiScale={uiScale} />
+            <NarrativeInspector engine={engine} uiScale={uiScale} />
+            <AuthorTestControls engine={engine} uiScale={uiScale} />
+            <ReadProgressPanel uiScale={uiScale} />
             <section style={sectionStyle(uiScale)}>
                 <strong>Playback</strong>
                 <InfoRow label="Scene" value={`${snapshot.currentScene || '(none)'} @ ${snapshot.currentIndex}/${snapshot.scriptLength}`} />
                 <InfoRow label="Background" value={snapshot.background || '(none)'} />
-                <InfoRow label="Dialogue" value={snapshot.dialogueSpeaker ? `${snapshot.dialogueSpeaker}: ${snapshot.dialogueText ?? ''}` : '(none)'} />
+                <InfoRow label="Dialogue" value={snapshot.dialogueText === undefined ? '(none)' : `${snapshot.dialogueSpeaker || 'Narrator'}: ${snapshot.dialogueText}`} />
                 <InfoRow
                     label="Recent Dialogue"
                     value={
@@ -198,6 +213,7 @@ export function RuntimeMonitorPanel() {
                 <InfoRow label="BGM (resolved)" value={snapshot.bgmResolvedUrl || '(none)'} />
                 <InfoRow label="Muted" value={snapshot.isMuted ? 'Yes' : 'No'} />
                 <InfoRow label="Volumes" value={`M:${snapshot.volumes.masterVolume} B:${snapshot.volumes.bgmVolume} S:${snapshot.volumes.sfxVolume} V:${snapshot.volumes.voiceVolume}`} />
+                <ActiveAudio inventory={snapshot.audioInventory} />
             </section>
 
             <section style={sectionStyle(uiScale)}>
@@ -246,8 +262,35 @@ export function RuntimeMonitorPanel() {
                 <strong>Sprites (JSON)</strong>
                 <CodeBlock uiScale={uiScale} value={JSON.stringify(snapshot.sprites, undefined, 2)} />
             </section>
+            <section style={sectionStyle(uiScale)}>
+                <strong>Items (JSON)</strong>
+                <CodeBlock uiScale={uiScale} value={JSON.stringify(snapshot.items, undefined, 2)} />
+            </section>
+            <section style={sectionStyle(uiScale)}>
+                <strong>Effects (JSON)</strong>
+                <CodeBlock uiScale={uiScale} value={JSON.stringify(snapshot.weather, undefined, 2)} />
+            </section>
         </div>
     );
+}
+
+const audioChannelLabel = { bgm: 'Music', sfx: 'Sound effect', voice: 'Voice' };
+const audioStateLabel = { loading: 'Loading', paused: 'Paused', playing: 'Playing' };
+
+function ActiveAudio({ inventory }: { inventory: AudioInventory | undefined }) {
+    return <section aria-label="Active audio">
+        <strong>Active audio</strong>
+        {inventory ? (inventory.rows.length === 0 && !inventory.truncated ? <div>No active audio.</div> :
+            <ul style={{ display: 'grid', gap: 4, margin: '4px 0 0', overflowWrap: 'anywhere', paddingInlineStart: 18 }}>
+                {inventory.rows.map(({ channel, characterId, loop, source, state }, index) => <li key={index}>
+                    {audioChannelLabel[channel]} · {audioStateLabel[state]}{loop ? ' · Looping' : ''}{characterId ? ` · ${characterId}` : ''}
+                    <div style={{ color: t.text.muted }}>
+                        {source?.kind === 'url' ? source.url : (source?.kind === 'cue' ? `${source.sheet} · ${source.cue}` : 'Unknown source')}
+                    </div>
+                </li>)}
+            </ul>) : <div>Audio inventory unavailable.</div>}
+        {inventory?.truncated && <div>Active audio list was limited.</div>}
+    </section>;
 }
 
 function CodeBlock({ uiScale, value }: { uiScale: number; value: string; }) {

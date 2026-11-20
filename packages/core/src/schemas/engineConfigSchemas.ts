@@ -38,16 +38,20 @@ export const InputConfigSchema = z.strictObject({
     navigateLeftKeys: InputKeyListSchema.optional(),
     navigateRightKeys: InputKeyListSchema.optional(),
     navigateUpKeys: InputKeyListSchema.optional(),
+    rollbackKey: z.string().trim().min(1).optional(),
     saveKey: z.string().trim().min(1).optional(),
 });
 
 export const AccessibilityConfigSchema = z.strictObject({
+    backgroundOpacity: z.float64().min(0).max(1).optional(),
     captions: z.boolean().optional(),
     highContrast: z.boolean().optional(),
     reducedMotion: z.boolean().optional(),
     selfVoicing: z.boolean().optional(),
+    textOpacity: z.float64().min(0).max(1).optional(),
     textScale: z.float64().min(0.75).max(2).optional(),
     typewriterSpeedMultiplier: z.float64().min(0).max(4).optional(),
+    uiScale: z.float64().min(1).max(2).optional(),
 });
 
 export const DisplayConfigSchema = z.strictObject({
@@ -100,6 +104,7 @@ export const PlayerConfigSchema = z.strictObject({
     actionLabels: z.partialRecord(z.enum(['continue', 'history', 'load', 'new-game', 'resume', 'save', 'settings', 'title']), z.string().trim().min(1).max(80)).optional(),
     background: z.string().trim().min(1).max(2048).optional(),
     backgroundOpacity: z.float64().min(0).max(1).optional(),
+    buttonArt: z.partialRecord(z.enum(['back', 'menu', 'settings']), z.string().trim().min(1).max(2048)).optional(),
     buttonColor: PlayerColorSchema.optional(),
     buttonHeight: z.int().min(44).max(80).optional(),
     cornerStyle: z.enum(['rounded', 'square', 'pill']).optional(),

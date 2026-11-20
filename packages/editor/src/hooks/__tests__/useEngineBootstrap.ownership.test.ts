@@ -1,13 +1,18 @@
-import type { Engine } from '@zeffuro/zerith-core';
+import type { Engine, Script } from '@zeffuro/zerith-core';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-    bootstrap: vi.fn<(options: { canvas: HTMLCanvasElement; signal?: AbortSignal }) => Promise<Engine>>(),
+    bootstrap: vi.fn<(options: { authoredReadStorageKey?: string; authoredReadTracking?: boolean; canvas: HTMLCanvasElement; config?: { storage?: unknown }; macros?: Record<string, unknown>; signal?: AbortSignal; untrackedReadScenes?: readonly string[] }) => Promise<Engine>>(),
+    characters: {},
     config: vi.fn<() => Promise<string>>(),
+    detachDebug: vi.fn(),
     effect: undefined as (() => (() => void) | undefined) | undefined,
     fontLoad: vi.fn<(face: FontFace) => Promise<FontFace>>(),
     generation: 1,
+    listeners: new Set<() => void>(),
+    macros: Object.fromEntries<Script>([['conversation', []]]),
+    manifest: { id: 'shared', title: 'Shared' },
     path: '/A',
     published: undefined as Engine | undefined,
     release: vi.fn(),
@@ -17,7 +22,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('react', () => ({ useEffect: (effect: () => () => void) => { mocks.effect = effect; }, useRef: (value: unknown) => ({ current: value }) }));
 vi.mock('pixi.js', () => ({ CanvasTextMetrics: { clearMetrics: vi.fn() } }));
-vi.mock('@zeffuro/zerith-core', () => ({ bootstrapEngine: mocks.bootstrap, EngineConfigSchema: { safeParse: (data: unknown) => ({ data, success: true }) } }));
+vi.mock('@zeffuro/zerith-core', async () => {
+    const { FlowManager } = await import('../../../../core/src/managers/FlowManager');
+    return { bootstrapEngine: mocks.bootstrap, EngineConfigSchema: { safeParse: (data: unknown) => ({ data, success: true }) }, FlowManager };
+});
 vi.mock('../../services/fs', () => ({ fsJoin: (...parts: string[]) => Promise.resolve(parts.join('/')), fsReadTextFile: mocks.config }));
 vi.mock('../../services/gamePreviewLoggerBridge', () => ({ createGamePreviewLogger: vi.fn() }));
 vi.mock('../../services/previewSceneNavigation', () => ({ createPreviewSceneNavigationHandler: vi.fn() }));
@@ -29,17 +37,23 @@ vi.mock('../../services/runtime/assetUrls', () => ({
     },
     releaseEditorAssetUrl: mocks.release, resolveProjectAssetUrl: mocks.resolve,
 }));
-function projectState() { return { projectGeneration: mocks.generation, projectPath: mocks.path }; }
+function projectState() { return { characters: mocks.characters, locales: {}, macros: mocks.macros, manifest: mocks.manifest, projectGeneration: mocks.generation, projectPath: mocks.path, sceneNamespaces: {}, scenePaths: {} }; }
 vi.mock('../../store/storeBootstrap', () => {
-    return { useProjectStore: Object.assign((selector: (value: ReturnType<typeof projectState>) => unknown) => selector(projectState()), { getState: projectState }) };
+    return { useProjectStore: Object.assign((selector: (value: ReturnType<typeof projectState>) => unknown) => selector(projectState()), { getState: projectState, subscribe: (listener: () => void) => { mocks.listeners.add(listener); return () => mocks.listeners.delete(listener); } }) };
 });
 vi.mock('../../store/useEditorStore', () => ({ useEditorStore: { getState: () => ({ clearActiveExecutionPath: vi.fn(), playTrigger: 0, setPlaybackPaused: vi.fn(), stopTrigger: 0 }) } }));
 vi.mock('../../store/useEngineBridgeStore', () => ({ useEngineBridgeStore: { getState: () => ({ engine: mocks.published, setEngine: mocks.setEngine }) } }));
 vi.mock('../../store/usePlaytestStore', () => ({ usePlaytestStore: { getState: () => ({ request: undefined }) } }));
 vi.mock('../../store/useSettingsStore', () => ({ useSettingsStore: { getState: () => ({ isMuted: false }) } }));
-vi.mock('../useDebugBridge', () => ({ useDebugBridge: () => ({ attachDebugBridge: vi.fn() }) }));
+vi.mock('../useDebugBridge', () => ({ useDebugBridge: () => ({ attachDebugBridge: () => mocks.detachDebug }) }));
 vi.mock('../usePlaybackControl', () => ({ startPreviewPlayback: vi.fn() }));
 
+import { EventBus } from '../../../../core/src/managers/EventBus';
+import { FlowManager } from '../../../../core/src/managers/FlowManager';
+import { ReadProgressManager } from '../../../../core/src/managers/ReadProgressManager';
+import { SceneManager } from '../../../../core/src/managers/SceneManager';
+import { captureAuthoredReadOwner } from '../../../../core/src/runtime/authoredReadIdentity';
+import { getPreviewReadStatus } from '../../services/previewReadScope';
 import { useEngineBootstrap } from '../useEngineBootstrap';
 
 function deferred<T>() {
@@ -49,13 +63,13 @@ function deferred<T>() {
     return { promise, reject, resolve };
 }
 function engine() {
-    return { destroy: vi.fn(), scenes: { addScene: vi.fn(), jumpToScene: vi.fn() }, setInputEnabled: vi.fn(), stateManager: { setPersistent: vi.fn() } };
+    return { destroy: vi.fn(), readProgress: {}, scenes: { addScene: vi.fn(), jumpToScene: vi.fn() }, setInputEnabled: vi.fn(), stateManager: { setPersistent: vi.fn() } };
 }
-function PreviewBootstrap(reference?: { current: HTMLCanvasElement }) {
+function PreviewBootstrap(reference?: { current: HTMLCanvasElement }, activeFile?: string) {
     useEngineBootstrap({
-        activeFileReference: { current: undefined }, canvasKey: 'test-canvas', canvasReference: reference ?? { current: {} as HTMLCanvasElement },
-        containerReference: { current: {} as HTMLDivElement }, localizationReloadKey: '', manifest: {},
-        playbackRequestIdReference: { current: 0 }, projectDataReference: { current: { characters: {}, items: {}, macros: {}, scenes: {} } },
+        activeFileReference: { current: activeFile }, canvasKey: 'test-canvas', canvasReference: reference ?? { current: {} as HTMLCanvasElement },
+        containerReference: { current: {} as HTMLDivElement }, localizationReloadKey: '', manifest: mocks.manifest,
+        playbackRequestIdReference: { current: 0 }, projectDataReference: { current: { characters: mocks.characters, items: {}, macros: mocks.macros, scenes: {} } },
         projectPath: mocks.path, reloadToken: 0, scriptReference: { current: [] }, setPreviewLogCaptureEnabled: vi.fn(),
     });
     const cleanup = mocks.effect?.();
@@ -68,7 +82,7 @@ describe('preview bootstrap lifetime', () => {
     const faces: FontFace[] = [];
     beforeEach(() => {
         vi.resetAllMocks();
-        mocks.path = '/A'; mocks.generation = 1;
+        mocks.path = '/A'; mocks.generation = 1; mocks.listeners.clear(); mocks.characters = {}; mocks.macros = { conversation: [] }; mocks.manifest = { id: 'shared', title: 'Shared' };
         mocks.published = undefined;
         mocks.setEngine.mockImplementation(value => { mocks.published = value; });
         mocks.resolvers.length = 0; fonts.clear(); faces.length = 0;
@@ -182,6 +196,85 @@ describe('preview bootstrap lifetime', () => {
         expect(mocks.published).toBe(replacement);
         expect(fonts.size).toBe(1);
         nextCleanup();
+    });
+
+    it('wires the authored-only key and synthetic preview exclusion into actual bootstrap options', async () => {
+        const cleanup = PreviewBootstrap(); await vi.waitFor(() => expect(mocks.published).toBeDefined());
+        const options = mocks.bootstrap.mock.calls[0][0];
+        expect(options.authoredReadStorageKey).toMatch(/^zerith:editor:authored-v2:sha256:[a-f\d]{64}$/u);
+        expect(options.authoredReadTracking).toBe(true); expect(options.untrackedReadScenes).toEqual(['preview']);
+        expect(getPreviewReadStatus(mocks.published!)).toEqual({ enabled: true, key: options.authoredReadStorageKey });
+        const first = mocks.published!; cleanup(); expect(getPreviewReadStatus(first)).toBeUndefined();
+    });
+
+    it('keeps one project scope across two synthetic files, scopes all macros and separates another root', async () => {
+        mocks.config.mockResolvedValue(JSON.stringify({ storage: { scope: 'original-provider' } }));
+        const first = PreviewBootstrap(undefined, '/A/first.zvn'); await vi.waitFor(() => expect(mocks.bootstrap).toHaveBeenCalledOnce());
+        const a = mocks.bootstrap.mock.calls[0][0]; first();
+        const second = PreviewBootstrap(undefined, '/A/second.zvn'); await vi.waitFor(() => expect(mocks.bootstrap).toHaveBeenCalledTimes(2));
+        const b = mocks.bootstrap.mock.calls[1][0]; second();
+        mocks.path = '/B'; mocks.generation++;
+        const third = PreviewBootstrap(undefined, '/B/first.zvn'); await vi.waitFor(() => expect(mocks.bootstrap).toHaveBeenCalledTimes(3));
+        const c = mocks.bootstrap.mock.calls[2][0];
+        expect(a.authoredReadStorageKey).toBe(b.authoredReadStorageKey); expect(a.authoredReadStorageKey).not.toBe(c.authoredReadStorageKey);
+        for (const options of [a, b, c]) { expect(options.untrackedReadScenes).toEqual(['preview']); expect(options.macros).toEqual({ conversation: [] }); expect(options.config?.storage).toEqual({ scope: 'original-provider' }); }
+        third();
+    });
+
+    it('keeps visual preview available with tracking off when crypto is unavailable', async () => {
+        vi.stubGlobal('crypto', {}); const cleanup = PreviewBootstrap(); await vi.waitFor(() => expect(mocks.published).toBeDefined());
+        const options = mocks.bootstrap.mock.calls[0][0]; expect(options.authoredReadTracking).toBe(false); expect(options.authoredReadStorageKey).toBeUndefined();
+        expect(getPreviewReadStatus(mocks.published!)).toEqual({ enabled: false }); expect(Reflect.get(mocks.published!.scenes, 'addScene')).toHaveBeenCalledWith('preview', []); cleanup();
+    });
+
+    it('refuses a pending scope after a project switch without publishing or starting bootstrap', async () => {
+        let release!: (value: ArrayBuffer) => void;
+        vi.stubGlobal('crypto', { subtle: { digest: () => new Promise<ArrayBuffer>(resolve => { release = resolve; }) } });
+        const cleanup = PreviewBootstrap(); mocks.path = '/B'; mocks.generation++; for (const listener of mocks.listeners) listener();
+        release(new ArrayBuffer(32)); await new Promise(resolve => setTimeout(resolve, 0));
+        expect(mocks.bootstrap).not.toHaveBeenCalled(); expect(mocks.setEngine).not.toHaveBeenCalled(); cleanup();
+    });
+
+    it.each(['project', 'manifest', 'macros', 'characters'])('retires a genuine native read owner before disposal callbacks when storage replaces %s', async replacement => {
+        const events = new EventBus(), logger = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
+        const scenes = new SceneManager({ assets: { preloadSceneAssets: async () => {} }, events, logger });
+        scenes.loadOwnedContent({ A: [{ lineId: 'shared', speaker: '', text: 'Owned', type: 'dialogue' }] }); await scenes.jumpToScene('A');
+        const flow = new FlowManager({ events, handlers: new Map(), logger: logger as never, scenes });
+        let owner: ReturnType<typeof captureAuthoredReadOwner>;
+        flow.registerHandler({ autoNext: false, execute: (command, context) => { owner = captureAuthoredReadOwner(flow, command, context); }, type: 'dialogue' }); flow.start();
+        for (let index = 0; index < 20; index++) await Promise.resolve(); expect(owner?.current()).toBe(true);
+        const native = { ...engine(), flow }; native.destroy.mockImplementation(() => { expect(owner?.current()).toBe(false); throw new Error('Disposal hook failed'); });
+        mocks.bootstrap.mockResolvedValue(native as unknown as Engine); const warning = vi.spyOn(console, 'warn').mockImplementation(() => { throw new Error('Warning hook failed'); });
+        const cleanup = PreviewBootstrap(); await vi.waitFor(() => expect(mocks.published).toBeDefined()); const observer = vi.fn(); mocks.listeners.add(observer);
+        const storage = { getItem: vi.fn((): string | undefined => {
+            switch (replacement) {
+                case 'macros': {
+                    mocks.macros = { composition: [] };
+                    break;
+                }
+                case 'manifest': {
+                    mocks.manifest = { id: 'other', title: 'Shared' };
+                    break;
+                }
+                case 'project': {
+                    mocks.path = '/B';
+                    mocks.generation++;
+                    break;
+                }
+                default: {
+                    mocks.characters = { hero: { displayName: 'Hero', name: 'hero' } };
+                }
+            }
+            for (const listener of mocks.listeners) listener(); expect(owner?.current()).toBe(false); return; }), removeItem: vi.fn(), setItem: vi.fn() };
+        const progress = new ReadProgressManager(storage); progress.markReadAuthored(owner!.reference!, owner!.current);
+        expect(owner?.current()).toBe(false); expect(storage.setItem).not.toHaveBeenCalled(); expect(observer).toHaveBeenCalledOnce(); expect(native.destroy).toHaveBeenCalledOnce(); expect(warning).toHaveBeenCalledOnce();
+        expect(getPreviewReadStatus(native as unknown as Engine)).toBeUndefined();
+        expect(mocks.published).toBeUndefined(); expect(mocks.detachDebug).toHaveBeenCalledOnce(); cleanup(); flow.destroy();
+    });
+
+    it('does not retire a mounted engine on ordinary source or tree notifications', async () => {
+        const cleanup = PreviewBootstrap(); await vi.waitFor(() => expect(mocks.published).toBeDefined()); const current = mocks.published!;
+        for (const listener of mocks.listeners) listener(); expect(Reflect.get(current, 'destroy')).not.toHaveBeenCalled(); expect(getPreviewReadStatus(current)?.enabled).toBe(true); cleanup();
     });
 
     it('disposes the current font and resolver on bootstrap failure', async () => {

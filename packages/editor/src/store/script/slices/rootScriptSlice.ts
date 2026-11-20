@@ -1,19 +1,24 @@
 import type { ScriptSlice, ScriptState } from '../types';
 
 import { normalizeScript } from '../helpers';
+import { commitSceneMutation } from '../sourceBridge';
 
-type RootScriptSlice = Pick<ScriptState, 'rootScript' | 'setScript'>;
+type RootScriptSlice = Pick<ScriptState, 'loadProjection' | 'rootScript' | 'setScript'>;
 
-export const createRootScriptSlice: ScriptSlice<RootScriptSlice> = (set) => ({
-    rootScript: [],
-
-    setScript: (script) =>
-        set({
+export const createRootScriptSlice: ScriptSlice<RootScriptSlice> = (set, get) => ({
+    loadProjection: (script, options) =>
+        set(state => ({
             future: [],
             past: [],
             rootScript: normalizeScript(script),
-            scopePath: [],
-            selectedNodeIndex: undefined,
-            selectedNodePath: undefined,
-        }),
+            scopePath: options?.preserveSelection ? state.scopePath : [],
+            selectedNodeIndex: options?.preserveSelection ? state.selectedNodeIndex : undefined,
+            selectedNodePath: options?.preserveSelection ? state.selectedNodePath : undefined,
+        })),
+
+    rootScript: [],
+    setScript: script => {
+        if (commitSceneMutation({ kind: 'unsupported', operation: 'Replacing the compiled command array' })) return;
+        get().loadProjection(script);
+    },
 });

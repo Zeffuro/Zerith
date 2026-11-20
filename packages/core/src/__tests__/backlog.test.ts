@@ -67,7 +67,7 @@ describe('dialogue backlog', () => {
         });
         expect(entries[1]).toMatchObject({
             lineId: 'intro.branch.001',
-            path: [1, 4, 0, 0],
+            path: [1, 'options', 0, 'commands', 0],
             speaker: 'cove',
         });
     });
@@ -90,5 +90,13 @@ describe('dialogue backlog', () => {
                 lineId: 'intro.hidden.001',
             },
         ]);
+    });
+
+    it('uses actual known-grammar paths and leaves command-shaped plugin metadata opaque', () => {
+        const line = { lineId: 'line', speaker: '', text: 'Line', type: 'dialogue' };
+        const script = [{ body: [line], commands: [line], options: [{ commands: [line] }], type: 'plugin' },
+            { commands: [{ onTrue: [{ body: [line], type: 'while' }], type: 'if' }], type: 'block' }];
+        expect(collectDialogueBacklogEntries(script)).toMatchObject([{ path: [1, 'commands', 0, 'onTrue', 0, 'body', 0] }]);
+        expect(collectDialogueBacklogEntries(script)).toHaveLength(1);
     });
 });

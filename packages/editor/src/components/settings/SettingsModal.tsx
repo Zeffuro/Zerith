@@ -375,12 +375,6 @@ export function SettingsModal() {
         if (!isSettingsModalOpen) return;
 
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                if (pendingReset) return;
-                closeSettingsModal();
-                return;
-            }
-
             if (event.key !== 'F7' || selectedPanelId !== 'keymap' || conflictActionSequence.length === 0) return;
             event.preventDefault();
             jumpToConflict(event.shiftKey ? 'previous' : 'next');
@@ -388,7 +382,7 @@ export function SettingsModal() {
 
         globalThis.addEventListener('keydown', onKeyDown);
         return () => globalThis.removeEventListener('keydown', onKeyDown);
-    }, [closeSettingsModal, conflictActionSequence.length, isSettingsModalOpen, jumpToConflict, pendingReset, selectedPanelId]);
+    }, [conflictActionSequence.length, isSettingsModalOpen, jumpToConflict, selectedPanelId]);
     useEffect(() => {
         if (!focusedRowAction) return;
         if (conflictActionSequence.includes(focusedRowAction)) return;

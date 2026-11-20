@@ -1,4 +1,4 @@
-import type { EngineConfigFile } from '@zeffuro/zerith-core';
+import type { EngineConfigFile, PlayerButtonArtRole } from '@zeffuro/zerith-core';
 
 import { editorTheme as t } from '../../../theme/editorTheme';
 import { AssetPickerField } from '../../inspector/fields/AssetPickerField';
@@ -10,6 +10,7 @@ import {
     type PlayerConfigField,
     readPlayerConfigRecord,
     resetPlayerConfig,
+    setPlayerConfigButtonArt,
     setPlayerConfigField,
     setPlayerConfigLabel,
 } from './playerConfigModel';
@@ -21,8 +22,15 @@ type Properties = {
     uiScale: number;
 };
 
+const BUTTON_ART_LABELS = [
+    ['menu', 'Game menu artwork'],
+    ['settings', 'Settings artwork'],
+    ['back', 'Back artwork'],
+] as const satisfies readonly (readonly [PlayerButtonArtRole, string])[];
+
 export function PlayerConfigFields({ config, onUpdate, uiScale }: Properties) {
     const player = readPlayerConfigRecord(config.player);
+    const artwork = readPlayerConfigRecord(player.buttonArt);
     const labels = readPlayerConfigRecord(player.actionLabels);
     const setField = (key: PlayerConfigField, value: boolean | number | string | undefined) => {
         onUpdate(current => setPlayerConfigField(current, key, value));
@@ -62,6 +70,27 @@ export function PlayerConfigFields({ config, onUpdate, uiScale }: Properties) {
                 </Field>
             </div>
             <PlayerAppearanceFields player={player} setField={setField} uiScale={uiScale} />
+            <details style={{ marginTop: 14 }}>
+                <summary style={{ cursor: 'pointer', fontSize: `${12 * uiScale}px` }}>Button artwork</summary>
+                <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', marginTop: 10 }}>
+                    {BUTTON_ART_LABELS.map(([role, label]) => {
+                        const inputId = `engine-config-player-button-art-${role}`;
+                        return (
+                            <Field htmlFor={inputId} key={role} label={label}>
+                                <AssetPickerField
+                                    inputId={inputId}
+                                    inputStyle={sharedStyles.input(uiScale)}
+                                    kind="bg"
+                                    listId={`${inputId}-images`}
+                                    onChange={value => onUpdate(current => setPlayerConfigButtonArt(current, role, value))}
+                                    placeholder={`assets/ui/${role}.svg`}
+                                    value={text(artwork[role])}
+                                />
+                            </Field>
+                        );
+                    })}
+                </div>
+            </details>
             <div style={{ display: 'grid', gap: 14, gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', marginTop: 16 }}>
                 {(['titleActions', 'pauseActions'] as const).map(menu => (
                     <PlayerMenuActions config={config} key={menu} menu={menu} onUpdate={onUpdate} uiScale={uiScale} />

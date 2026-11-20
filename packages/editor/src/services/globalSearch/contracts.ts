@@ -28,6 +28,7 @@ export type GlobalSearchReplacementFile = {
     content: string;
     filePath: string;
     kind: ReplacementTarget['kind'];
+    stringEdits?: WriterReplacementStringEdit[];
 };
 
 export type GlobalSearchTextOptions = {
@@ -45,3 +46,4 @@ export type ReplacementTarget =
 
 export type ScriptSearchKind = Extract<GlobalSearchKind, 'macro' | 'scene'>;
 
+export type WriterReplacementStringEdit = { expectedValue: string; path: ScriptPath; value: string };

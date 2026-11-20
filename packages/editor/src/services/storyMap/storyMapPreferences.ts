@@ -2,6 +2,7 @@ import type { StoryMapFilter, StoryMapPosition } from './storyMapModel';
 
 import { normalizePathForComparison } from '../../utils/pathComparison';
 import { isRecord } from '../../utils/typeGuards';
+import { maxStoryMapZoom, minStoryMapZoom } from './storyMapGeometry';
 
 export type StoryMapPreferences = { filter: StoryMapFilter; pan: StoryMapPosition; positions: Record<string, StoryMapPosition>; query: string; showMacros: boolean; zoom: number };
 export const defaultStoryMapPreferences: StoryMapPreferences = { filter: 'all', pan: { x: 0, y: 0 }, positions: {}, query: '', showMacros: true, zoom: 1 };
@@ -20,7 +21,7 @@ export function readStoryMapPreferences(projectPath: string, storage: Pick<Stora
         positions,
         query: typeof entry.query === 'string' ? entry.query.slice(0, 200) : '',
         showMacros: entry.showMacros !== false,
-        zoom: typeof entry.zoom === 'number' && Number.isFinite(entry.zoom) ? Math.min(2, Math.max(.2, entry.zoom)) : 1,
+        zoom: typeof entry.zoom === 'number' && Number.isFinite(entry.zoom) ? Math.min(maxStoryMapZoom, Math.max(minStoryMapZoom, entry.zoom)) : 1,
     };
 }
 

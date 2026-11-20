@@ -1,0 +1,31 @@
+{
+    "$schema": "zerith/manifest",
+    "schemaVersion": 2,
+    "id": "the-last-table",
+    "title": "The Last Table",
+    "description": "On a café’s last night, two friends decide where to leave the book that kept the place alive.",
+    "license": "See assets/CREDITS.txt for asset licenses and attribution.",
+    "characters": "/data/characters.json",
+    "macros": "/data/macros.json",
+    "startScene": "closing",
+    "scenes": {
+        "closing": "/scenes/closing.zerith"
+    },
+    "localization": {
+        "defaultLocale": "en",
+        "locales": {
+            "en": "/locales/en.json",
+            "fr": "/locales/fr.json"
+        },
+        "profiles": {
+            "en": {
+                "voices": {
+                    "scene.closing": {
+                        "lyn.ready": "/assets/voice/lyn-ready.wav",
+                        "john.ready": "/assets/voice/john-ready.wav"
+                    }
+                }
+            }
+        }
+    }
+}

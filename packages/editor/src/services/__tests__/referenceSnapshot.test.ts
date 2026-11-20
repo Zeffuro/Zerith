@@ -113,7 +113,7 @@ describe('shared reference snapshots with actual project and reference stores', 
         expect(useReferenceStore.getState()).toBe(successor);
     });
 
-    it.each(['characters', 'items', 'macros', 'manifest', 'scenes', 'treeRevision'] as const)('retires an in-flight scan on %s replacement and restoration', async field => {
+    it.each(['characters', 'items', 'macros', 'manifest', 'sceneDocuments', 'scenes', 'treeRevision'] as const)('retires an in-flight scan on %s replacement and restoration', async field => {
         const { gate, run } = await held();
         const original = useProjectStore.getState();
         const value = field === 'treeRevision' ? original.treeRevision + 1 : {};
@@ -186,6 +186,30 @@ describe('shared reference snapshots with actual project and reference stores', 
 });
 
 describe('automatic scanner lifetime and loaded input subscription', () => {
+    it('retires the older 500ms timer when typing begins without forcing the source idle deadline', async () => {
+        const { useWorkbenchStore } = await import('../../store/useWorkbenchStore');
+        const { publishSceneDocument } = await import('../sceneDocuments/authority');
+        const { queueSceneDocumentText } = await import('../sceneDocuments/drafts');
+        const reader = await import('../sceneDocuments/reader');
+        const path = '/A/intro.zerith';
+        const source = ': "Line" [lineId="line"]\n';
+        useProjectStore.setState({ scenePaths: { intro: path } });
+        useWorkbenchStore.getState().openOrFocusTab({ id: path, kind: 'script', path, textContent: source, title: 'Intro' });
+        publishSceneDocument(reader.compileSceneDocument(path, source), true);
+        const compile = vi.spyOn(reader, 'compileSceneDocument');
+        try {
+            mount();
+            await vi.advanceTimersByTimeAsync(450);
+            queueSceneDocumentText(path, source + '# typing');
+            await vi.advanceTimersByTimeAsync(199);
+            expect(compile).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(compile).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(500);
+            expect(compile).toHaveBeenCalledTimes(1);
+            expect(useReferenceStore.getState().assetInventory).toHaveLength(2);
+        } finally { compile.mockRestore(); useWorkbenchStore.getState().clearTabs(); }
+    });
     it('scans an item-only and manifest-only change without a React rerender', async () => {
         mount(); await vi.advanceTimersByTimeAsync(500);
         useProjectStore.setState({ items: { badge: item('/assets/new.png') } });
@@ -196,7 +220,7 @@ describe('automatic scanner lifetime and loaded input subscription', () => {
         expect(useReferenceStore.getState().result.assetFiles['/assets/new.png'][0].filePath).toBe('/A/renamed-items.json');
     });
 
-    it.each(['characters', 'items', 'macros', 'manifest', 'projectGeneration', 'projectPath', 'scenes', 'treeRevision'] as const)('schedules %s changes while ignoring unrelated edits', async field => {
+    it.each(['characters', 'items', 'macros', 'manifest', 'projectGeneration', 'projectPath', 'sceneDocuments', 'scenes', 'treeRevision'] as const)('schedules %s changes while ignoring unrelated edits', async field => {
         mount(); await vi.advanceTimersByTimeAsync(500);
         const baseline = mocks.join.mock.calls.length;
         useProjectStore.setState({ dirtyFiles: new Set(['/A/notes.json']) });

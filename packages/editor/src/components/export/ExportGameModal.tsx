@@ -81,21 +81,7 @@ export function ExportGameModal() {
         setZipFile((current) => profile === 'itch-html5' && !current.trim() ? defaultZipFilePath : current);
     }, [applyProfileDefaults, defaultOutDirectory, defaultZipFilePath, profile]);
 
-    useEffect(() => {
-        if (!isOpen) return;
-
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape' && !isExporting) {
-                closeExportGameModal();
-            }
-        };
-
-        globalThis.addEventListener('keydown', onKeyDown);
-        return () => {
-            globalThis.removeEventListener('keydown', onKeyDown);
-        };
-    }, [closeExportGameModal, isExporting, isOpen]);
-    useDialogFocusTrap({ active: isOpen, containerReference: dialogReference });
+    useDialogFocusTrap({ active: isOpen, containerReference: dialogReference, onEscape: isExporting ? undefined : closeExportGameModal });
     const backdropDismissal = useBackdropDismissal(closeExportGameModal, { disabled: isExporting });
 
     if (!isOpen) {

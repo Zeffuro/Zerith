@@ -69,12 +69,12 @@ export function TimelineMinimap({
 
     return (
         <div
+            className="zerith-timeline-minimap"
             style={{
                 alignItems: 'stretch',
                 background: t.bg.panel,
                 border: `1px solid ${t.border.subtle}`,
                 borderRadius: t.radius.sm,
-                display: 'flex',
                 flexDirection: 'column',
                 flexShrink: 0,
                 gap: `${5 * uiScale}px`,

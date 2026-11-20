@@ -3,7 +3,7 @@ import type { CharacterDefinition } from '@zeffuro/zerith-core';
 import { Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { saveWorkbenchTextFile as fsWriteTextFile } from '../../../services/saveWorkbenchFile';
+import { saveProjectDataFile } from '../../../services/saveProjectDataFile';
 import { useProjectStore } from '../../../store/storeBootstrap';
 import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 import { editorTheme as t } from '../../../theme/editorTheme';
@@ -23,7 +23,6 @@ type ParsedCharactersTab = {
 export function CharactersEditor({ uiScale }: { uiScale: number }) {
     const activeTab = useWorkbenchStore((state) => state.activeTab());
     const updateTabContent = useWorkbenchStore((state) => state.updateTabContent);
-    const clearFileDirty = useProjectStore((state) => state.clearFileDirty);
 
     const[selectedByTab, setSelectedByTab] = useState<Record<string, string>>({});
     const[runtimeError, setRuntimeError] = useState<string>();
@@ -81,15 +80,17 @@ export function CharactersEditor({ uiScale }: { uiScale: number }) {
 
     const apply = async () => {
         if (!activeTab || activeTab.kind !== 'characters') return;
+        const generation = useProjectStore.getState().projectGeneration;
+        const isCurrent = () => generation === useProjectStore.getState().projectGeneration
+            && useWorkbenchStore.getState().activeTabId === activeTab.id;
         try {
-            const nextText = activeTab.textContent ?? '{}';
-            await fsWriteTextFile(activeTab.path, nextText);
-            updateTabContent(activeTab.id, nextText, { markDirty: false });
-            clearFileDirty(activeTab.path);
+            const saved = await saveProjectDataFile(useProjectStore.getState, activeTab);
+            if (!isCurrent()) return;
+            if (!saved) throw new Error('Earlier revision saved. Newer edits remain unsaved.');
             setStatus('Saved characters.');
             setRuntimeError(undefined);
         } catch (caughtError: unknown) {
-            setRuntimeError(caughtError instanceof Error ? caughtError.message : 'Failed to save characters file');
+            if (isCurrent()) setRuntimeError(caughtError instanceof Error ? caughtError.message : 'Failed to save characters file');
         }
     };
 

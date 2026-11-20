@@ -1,6 +1,7 @@
 import type { CharacterDefinition, Command, GameManifest, ItemManifestEntry, LocaleBundle, Script } from '@zeffuro/zerith-core';
 
 import type { FsDirectoryEntry } from '../../services/fs';
+import type { SceneDocumentRecord } from '../../services/sceneDocuments/types';
 import type { EditorNode } from '../../types/EditorNode';
 import type { PreparedProject } from './projectPreparation';
 
@@ -32,16 +33,19 @@ export interface ProjectMacrosSlice {
     updateMacroCommands: (index: number, commands: Command[]) => void;
 }
 
-export type ProjectManifestData = { manifest: GameManifest } & Omit<ProjectManifestSlice, 'loadManifest' | 'manifest'>;
+export type ProjectManifestData = { manifest: GameManifest } & Omit<ProjectManifestSlice, 'loadManifest' | 'manifest' | 'recordSavedCharacters' | 'recordSavedMacros'>;
 
 export interface ProjectManifestSlice {
     characters: Record<string, CharacterDefinition>;
     items: Record<string, ItemManifestEntry>;
-    loadManifest: () => Promise<boolean>;
+    loadManifest: (savedManifestPath?: string) => Promise<boolean>;
     localePaths: Record<string, string | undefined>;
     locales: Record<string, LocaleBundle>;
     macros: Record<string, Script>;
     manifest: GameManifest | undefined;
+    recordSavedCharacters: (path: string, content: string) => void;
+    recordSavedMacros: (path: string, content: string) => void;
+    sceneDocuments: Record<string, SceneDocumentRecord>;
     sceneNamespaces: Record<string, string | undefined>;
     scenePaths: Record<string, string | undefined>;
     scenes: Record<string, Script>;

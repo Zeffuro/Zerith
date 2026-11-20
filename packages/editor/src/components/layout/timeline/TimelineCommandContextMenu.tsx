@@ -1,15 +1,14 @@
 import { type CSSProperties, type MouseEvent } from 'react';
 
 import { editorTheme as t } from '../../../theme/editorTheme';
+import { type ContextMenuAnchor, finishContextMenu, KeyboardContextMenu } from '../KeyboardContextMenu';
 
-export type CommandContextMenuState = {
+export type CommandContextMenuState = (ContextMenuAnchor & {
     canPaste: boolean;
     canPlayFrom: boolean;
     onAction: (action: Action) => void;
     onClose: () => void;
-    x: number;
-    y: number;
-} | undefined;
+}) | undefined;
 
 type Action =
     | 'addAfter'
@@ -38,8 +37,8 @@ const ContextRow = ({
         disabled={disabled}
         onClick={() => {
             if (disabled) return;
+            finishContextMenu(menu);
             menu.onAction(action);
-            menu.onClose();
         }}
         onMouseEnter={(event: MouseEvent<HTMLButtonElement>) => {
             if (!disabled) event.currentTarget.style.background = t.bg.hover;
@@ -82,8 +81,9 @@ export function TimelineCommandContextMenu({
     };
 
     return (
-        <div
-            onMouseDown={(event) => event.stopPropagation()}
+        <KeyboardContextMenu
+            label="Command actions"
+            menu={menu}
             style={{
                 background: t.bg.popup,
                 border: `1px solid ${t.border.subtle}`,
@@ -107,6 +107,6 @@ export function TimelineCommandContextMenu({
             <div style={{ background: t.border.subtle, height: 1, margin: `${6 * uiScale}px 0` }} />
             <ContextRow action="addAfter" disabledStyle={disabledStyle} itemStyle={itemStyle} label="Add Command After" menu={menu} />
             <ContextRow action="playFrom" disabled={!menu.canPlayFrom} disabledStyle={disabledStyle} itemStyle={itemStyle} label="Play From Here" menu={menu} />
-        </div>
+        </KeyboardContextMenu>
     );
 }

@@ -37,9 +37,12 @@ export function useEngineLifecycle({
     treeRevision: number;
 }) {
     const reloadToken = useSceneHotReload({ manifest, projectPath, treeRevision });
+    const characters = useProjectStore(state => state.characters);
+    const macros = useProjectStore(state => state.macros);
     const projectGeneration = useProjectStore(state => state.projectGeneration);
-    const { key: canvasKey } = useMemo(() => ({ key: crypto.randomUUID(), localizationReloadKey, manifest, projectGeneration, projectPath, reloadToken }),
-        [localizationReloadKey, manifest, projectGeneration, projectPath, reloadToken]);
+    const voiceTreeRevision = manifest?.voiceMatching ? treeRevision : undefined;
+    const { key: canvasKey } = useMemo(() => ({ characters, key: crypto.randomUUID(), localizationReloadKey, macros, manifest, projectGeneration, projectPath, reloadToken, voiceTreeRevision }),
+        [characters, localizationReloadKey, macros, manifest, projectGeneration, projectPath, reloadToken, voiceTreeRevision]);
 
     const engineReference = useEngineBootstrap({
         activeFileReference,

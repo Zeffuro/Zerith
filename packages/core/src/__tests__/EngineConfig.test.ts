@@ -98,6 +98,13 @@ describe('EngineConfigSchema', () => {
         expect(parsed.success).toBe(false);
     });
 
+    it('accepts partial player button art and rejects unknown roles and malformed paths', () => {
+        const valid = { player: { buttonArt: { settings: 'assets/menu gear.svg' } } };
+        expect(EngineConfigSchema.parse(valid)).toEqual(valid);
+        expect(EngineConfigSchema.safeParse({ player: { buttonArt: { pause: 'ui.svg' } } }).success).toBe(false);
+        expect(EngineConfigSchema.safeParse({ player: { buttonArt: { menu: 123 } } }).success).toBe(false);
+    });
+
     it('parses config through parseEngineConfig helper', () => {
         const parsed = parseEngineConfig({
             audio: {

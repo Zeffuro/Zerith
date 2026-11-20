@@ -2,18 +2,24 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
+import { parseSceneSource } from '@zeffuro/zerith-core/source';
+import { collectLocaleResourceDependencies, compileVoiceMatching } from '@zeffuro/zerith-core/utils/ContentCompiler';
 import { analyzeStoryGraph } from '@zeffuro/zerith-core/utils/StoryGraph';
+
+import { projectExportFiles } from './export-paths.mjs';
 
 const COMPILED_CONTENT_FILE = 'zerith.content.json';
 
 export function compileGameContent(gamePath, options = {}) {
     const cachePolicy = normalizeCachePolicy(options.cachePolicy);
-    const manifest = readJson(path.join(gamePath, 'game.json'));
-    const characters = readManifestValue(gamePath, manifest.characters, {});
-    const items = readManifestValue(gamePath, manifest.items, {});
-    const macros = readManifestValue(gamePath, manifest.macros, {});
-    const scenes = readScenes(gamePath, manifest.scenes ?? {});
-    const locales = readLocales(gamePath, manifest.localization?.locales ?? {});
+    const copiedFiles = options.projectFiles === undefined ? undefined : new Set(options.projectFiles);
+    const projectFile = assetUrl => resolveProjectFilePath(gamePath, assetUrl, copiedFiles);
+    const manifest = readJson(projectFile('game.json'));
+    const characters = readManifestValue(projectFile, manifest.characters, {});
+    const items = readManifestValue(projectFile, manifest.items, {});
+    const macros = readManifestValue(projectFile, manifest.macros, {});
+    const scenes = readScenes(projectFile, manifest.scenes ?? {});
+    const locales = readLocales(projectFile, manifest.localization?.locales ?? {});
 
     const graph = analyzeStoryGraph(Object.fromEntries(
         Object.entries(scenes).map(([name, scene]) => [name, normalizeSceneSource(scene).commands]),
@@ -25,9 +31,22 @@ export function compileGameContent(gamePath, options = {}) {
         nextScenes.set(edge.fromScene, targets);
     }
 
-    const globalAssets = hydrateDescriptorSources(gamePath, mergeAssetDependencies(
+    const required = hydrateDescriptorSources(projectFile, collectLocaleResourceDependencies(manifest));
+    for (const resource of collectDependencyPaths(required)) {
+        if (/^(?:[a-z]+:)?\/\//iu.test(resource)) continue;
+        const local = decodeURIComponent(resource.split(/[?#]/u, 1)[0]);
+        const file = projectFile(local);
+        if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`Locale resource is unavailable: ${resource}`);
+    }
+    for (const sheet of required.audiosheets) {
+        if (/^(?:[a-z]+:)?\/\//iu.test(sheet)) continue;
+        const descriptor = readAssetJson(projectFile, sheet);
+        if (!isRecord(descriptor) || typeof descriptor.source !== 'string' || !descriptor.source) throw new Error(`Locale voice descriptor is unavailable or invalid: ${sheet}`);
+    }
+    const globalAssets = hydrateDescriptorSources(projectFile, mergeAssetDependencies(
         collectCharacterAssetDependencies(characters),
         collectItemAssetDependencies(items),
+        collectLocaleResourceDependencies(manifest),
     ));
     const byScene = {};
     const sceneSummaries = {};
@@ -35,7 +54,7 @@ export function compileGameContent(gamePath, options = {}) {
     for (const [sceneName, scene] of Object.entries(scenes).sort(([left], [right]) => left.localeCompare(right))) {
         const sceneSource = normalizeSceneSource(scene);
         const dependencies = hydrateDescriptorSources(
-            gamePath,
+            projectFile,
             extractScriptAssetDependencies(sceneSource.commands, { macros }),
         );
         byScene[sceneName] = dependencies;
@@ -50,10 +69,15 @@ export function compileGameContent(gamePath, options = {}) {
         };
     }
 
+    const voiceMatching = Object.hasOwn(manifest, 'voiceMatching')
+        ? compileVoiceMatching({ macros, manifest, scenes }, options.projectFiles ?? Array.from(projectExportFiles(gamePath), file => file.relative))
+        : undefined;
+    const allAssets = mergeAssetDependencies(globalAssets, ...Object.values(byScene));
+    if (voiceMatching) allAssets.audio = sortAssets(new Set([...allAssets.audio, ...voiceMatching.paths]));
     const compiled = {
         $schema: 'zerith/compiled-content',
         assets: {
-            all: mergeAssetDependencies(globalAssets, ...Object.values(byScene)),
+            all: allAssets,
             byScene,
             global: globalAssets,
         },
@@ -66,11 +90,12 @@ export function compileGameContent(gamePath, options = {}) {
             ...(manifest.title ? { title: manifest.title } : {}),
             ...(manifest.version ? { version: manifest.version } : {}),
         },
+        ...(voiceMatching ? { voiceMatching } : {}),
     };
 
     return cachePolicy === 'none'
         ? compiled
-        : attachCacheManifest(gamePath, manifest, compiled);
+        : attachCacheManifest(projectFile, manifest, compiled);
 }
 
 export function writeCompiledContentManifest(gamePath, outputPath, options = {}) {
@@ -86,10 +111,10 @@ function addAsset(target, assetUrl) {
     if (normalized) target.add(normalized);
 }
 
-function addCacheEntry(entries, gamePath, source) {
+function addCacheEntry(entries, projectFile, source) {
     if (entries[source.path]) return;
 
-    const filePath = resolveProjectFilePath(gamePath, gamePath, source.path);
+    const filePath = projectFile(source.path);
     if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
         return;
     }
@@ -119,12 +144,12 @@ function addAudioReference(assets, assetUrl) {
     addAsset(assets.audio, assetUrl);
 }
 
-function attachCacheManifest(gamePath, manifest, compiled) {
+function attachCacheManifest(projectFile, manifest, compiled) {
     const entries = {};
     for (const source of collectCacheSources(manifest, compiled)) {
-        addCacheEntry(entries, gamePath, source);
+        addCacheEntry(entries, projectFile, source);
     }
-    addCacheEntry(entries, gamePath, { kind: 'content', path: 'engine.config.json' });
+    addCacheEntry(entries, projectFile, { kind: 'content', path: 'engine.config.json' });
 
     return {
         ...compiled,
@@ -170,6 +195,7 @@ function collectCacheSources(manifest, compiled) {
 function collectDependencyPaths(dependencies) {
     return [
         ...dependencies.audio,
+        ...dependencies.fonts ?? [],
         ...dependencies.audiosheets,
         ...dependencies.spritesheets,
         ...dependencies.textures,
@@ -232,6 +258,7 @@ function createMutableAssetDependencies() {
     return {
         audio: new Set(),
         audiosheets: new Set(),
+        fonts: new Set(),
         spritesheets: new Set(),
         textures: new Set(),
     };
@@ -246,24 +273,25 @@ function extractScriptAssetDependencies(script, options = {}) {
 function freezeAssetDependencies(assets) {
     return {
         audio: sortAssets(assets.audio),
+        ...(assets.fonts.size > 0 ? { fonts: sortAssets(assets.fonts) } : {}),
         audiosheets: sortAssets(assets.audiosheets),
         spritesheets: sortAssets(assets.spritesheets),
         textures: sortAssets(assets.textures),
     };
 }
 
-function hydrateDescriptorSources(gamePath, dependencies) {
+function hydrateDescriptorSources(projectFile, dependencies) {
     const assets = toMutableAssetDependencies(dependencies);
 
     for (const sheetUrl of dependencies.audiosheets) {
-        const descriptor = readAssetJson(gamePath, sheetUrl);
+        const descriptor = readAssetJson(projectFile, sheetUrl);
         if (isRecord(descriptor) && typeof descriptor.source === 'string') {
             addAsset(assets.audio, resolveSheetSource(sheetUrl, descriptor.source));
         }
     }
 
     for (const sheetUrl of dependencies.spritesheets) {
-        const descriptor = readAssetJson(gamePath, sheetUrl);
+        const descriptor = readAssetJson(projectFile, sheetUrl);
         const source = isRecord(descriptor)
             ? typeof descriptor.source === 'string'
                 ? descriptor.source
@@ -290,6 +318,7 @@ function mergeAssetDependencies(...dependencies) {
 
     for (const dependency of dependencies) {
         for (const assetUrl of dependency.audio) assets.audio.add(assetUrl);
+        for (const assetUrl of dependency.fonts ?? []) assets.fonts.add(assetUrl);
         for (const assetUrl of dependency.audiosheets) assets.audiosheets.add(assetUrl);
         for (const assetUrl of dependency.spritesheets) assets.spritesheets.add(assetUrl);
         for (const assetUrl of dependency.textures) assets.textures.add(assetUrl);
@@ -345,8 +374,8 @@ function parseCueReference(assetUrl) {
     return sheetUrl && cueName ? { cueName, sheetUrl } : undefined;
 }
 
-function readAssetJson(gamePath, assetUrl) {
-    const filePath = resolveProjectFilePath(gamePath, gamePath, assetUrl);
+function readAssetJson(projectFile, assetUrl) {
+    const filePath = projectFile(assetUrl);
     return filePath && fs.existsSync(filePath) ? readJson(filePath) : undefined;
 }
 
@@ -354,47 +383,58 @@ function readJson(filePath) {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
 }
 
-function readLocales(gamePath, locales) {
+function readLocales(projectFile, locales) {
     if (!isRecord(locales)) return {};
 
     return Object.fromEntries(
         Object.entries(locales).map(([locale, value]) => [
             locale,
-            typeof value === 'string' ? readJson(resolveProjectFilePath(gamePath, gamePath, value)) : value,
+            typeof value === 'string' ? readJson(projectFile(value)) : value,
         ]),
     );
 }
 
-function readManifestValue(gamePath, value, fallback) {
+function readManifestValue(projectFile, value, fallback) {
     if (typeof value === 'string') {
-        return readJson(resolveProjectFilePath(gamePath, gamePath, value));
+        return readJson(projectFile(value));
     }
 
     return value ?? fallback;
 }
 
-function readScenes(gamePath, scenes) {
+function readScenes(projectFile, scenes) {
     return Object.fromEntries(
         Object.entries(scenes).map(([sceneName, scene]) => [
             sceneName,
-            typeof scene === 'string' ? readJson(resolveProjectFilePath(gamePath, gamePath, scene)) : scene,
+            typeof scene === 'string' ? readScene(projectFile, scene, sceneName) : scene,
         ]),
     );
 }
 
-function resolveProjectFilePath(gamePath, baseDirectory, assetUrl) {
+function readScene(projectFile, source, sceneName) {
+    const file = projectFile(source);
+    if (!/\.zerith(?:[?#].*)?$/iu.test(source)) return readJson(file);
+    const result = parseSceneSource(fs.readFileSync(file, 'utf8'), { path: source, sceneName });
+    if (!result.success) {
+        throw new TypeError(result.diagnostics.filter(diagnostic => diagnostic.severity === 'error')
+            .map(diagnostic => `${source}:${diagnostic.span.start.line}:${diagnostic.span.start.column}: ${diagnostic.message}`).join('\n'));
+    }
+    return result.scene;
+}
+
+function resolveProjectFilePath(gamePath, assetUrl, copiedFiles) {
     if (!assetUrl || /^(?:[a-z]+:)?\/\//i.test(assetUrl) || assetUrl.startsWith('data:')) {
         return undefined;
     }
 
     const normalized = assetUrl.startsWith('/') ? assetUrl.slice(1) : assetUrl;
-    const file = path.resolve(assetUrl.startsWith('/') ? gamePath : baseDirectory, normalized);
+    const file = path.resolve(gamePath, normalized);
     const relative = path.relative(gamePath, file);
     if (relative.split(path.sep).some((segment) => segment.toLowerCase() === '.dev_docs')) throw new Error('Private project files cannot be exported.');
     if (relative.startsWith(`..${path.sep}`) || relative === '..' || path.isAbsolute(relative)) {
         throw new Error(`Project reference escapes its directory: ${assetUrl}`);
     }
-    return file;
+    if (!copiedFiles || copiedFiles.has(relative.split(path.sep).join('/'))) return file;
 }
 
 function resolveSheetSource(sheetUrl, source) {
@@ -440,6 +480,7 @@ function toMutableAssetDependencies(dependencies) {
     return {
         audio: new Set(dependencies.audio),
         audiosheets: new Set(dependencies.audiosheets),
+        fonts: new Set(dependencies.fonts),
         spritesheets: new Set(dependencies.spritesheets),
         textures: new Set(dependencies.textures),
     };
@@ -458,6 +499,11 @@ function walkCommand(command, assets, options, activeMacros) {
 
     if (command.type === 'dialogue') {
         addVoiceReference(assets, command.voice);
+        if (Array.isArray(command.presentation?.cues)) {
+            for (const cue of command.presentation.cues) {
+                if (cue?.effect?.type === 'sfx') addAudioReference(assets, cue.effect.assetUrl);
+            }
+        }
     }
 
     if (command.type === 'sprite') {

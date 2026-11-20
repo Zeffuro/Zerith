@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { checkPlaytestResult, parsePlaytestDocument, parsePlaytestScenario, parsePlaytestState } from '../playtests/playtestModel';
-import { validatePlaytestTarget } from '../playtests/playtestRuntime';
+import { checkPlaytestResult, parsePlaytestDocument, parsePlaytestScenario, parsePlaytestState, validatePlaytestTarget } from '../playtests/playtestModel';
 
 const scenario = { choices: [1, 0], expectedScene: 'station', expectedState: { trust: 2 }, id: 'evening', index: 1, inventory: ['ticket'], name: 'Evening shift', scene: 'station', state: { trust: 1 } };
 

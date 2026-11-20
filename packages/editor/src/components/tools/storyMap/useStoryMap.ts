@@ -10,11 +10,11 @@ import { useProjectStore } from '../../../store/storeBootstrap';
 import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 
 export function useStoryMap(project: ProjectState, tabs: WorkbenchTab[]) {
-    const { macros, manifest, projectGeneration, projectPath, scenePaths, scenes, treeRevision } = project;
+    const { macros, manifest, projectGeneration, projectPath, sceneDocuments, scenePaths, scenes, treeRevision } = project;
     const request = useMemo(() => {
-        const data = { macros, manifest, projectPath, scenePaths, scenes };
+        const data = { macros, manifest, projectPath, sceneDocuments, scenePaths, scenes };
         return { data, initial: prepareStoryMap(data, tabs), projectGeneration, tabs, treeRevision };
-    }, [macros, manifest, projectGeneration, projectPath, scenePaths, scenes, tabs, treeRevision]);
+    }, [macros, manifest, projectGeneration, projectPath, sceneDocuments, scenePaths, scenes, tabs, treeRevision]);
     const [resolved, setResolved] = useState<{ files: StoryMapFiles; request: typeof request }>();
     useEffect(() => {
         let retired = false;
@@ -24,12 +24,13 @@ export function useStoryMap(project: ProjectState, tabs: WorkbenchTab[]) {
                 if (retired || current.projectPath !== projectPath || current.projectGeneration !== projectGeneration
                     || current.manifest !== manifest || current.scenes !== scenes || current.macros !== macros
                     || current.scenePaths !== scenePaths || current.treeRevision !== treeRevision
+                    || current.sceneDocuments !== sceneDocuments
                     || useWorkbenchStore.getState().tabs !== tabs) return;
                 setResolved({ files, request });
             });
         }
         return () => { retired = true; };
-    }, [request, macros, manifest, projectGeneration, projectPath, scenePaths, scenes, tabs, treeRevision]);
+    }, [request, macros, manifest, projectGeneration, projectPath, sceneDocuments, scenePaths, scenes, tabs, treeRevision]);
     return useMemo(() => resolved?.request === request
         ? prepareStoryMap(request.data, request.tabs, resolved.files).map
         : request.initial.map, [request, resolved]);

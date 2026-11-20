@@ -3,6 +3,10 @@ import type { ReferenceScannerResult } from './types';
 
 import { useProjectStore } from '../../store/storeBootstrap';
 import { useReferenceStore } from '../../store/useReferenceStore';
+import { isRecord } from '../../utils/typeGuards';
+import { currentSceneDocumentErrors } from '../sceneDocuments/authority';
+import { flushProjectSceneDocuments } from '../sceneDocuments/compilation';
+import { isWriterScenePath } from '../sceneDocuments/reader';
 import { collectDataAssetReferences, listProjectAssetFiles } from './assets';
 import { scanProjectScriptBranches } from './coordinator';
 import { referenceScanOwnership } from './ownership';
@@ -35,6 +39,10 @@ export async function buildReferenceScannerState(
             result: createEmptyReferenceScannerResult(),
         };
     }
+    const manifest = isRecord(projectData.manifest) ? projectData.manifest : {};
+    const sceneSources = isRecord(manifest.scenes) ? manifest.scenes : {};
+    const unavailable = Object.entries(sceneSources).filter(([name, source]) => typeof source === 'string' && isWriterScenePath(source) && !Array.isArray(projectData.scenes[name]));
+    if (unavailable.length > 0) throw new Error(`Reference scan is incomplete. Fix scene source first: ${unavailable.map(([name]) => name).join(', ')}.`);
 
     const result = dependencies.scanReferences(projectData);
     await dependencies.collectDataAssetReferences(projectData, result);
@@ -49,8 +57,15 @@ export async function buildReferenceScannerState(
 export async function refreshReferenceScannerState(
     isCurrent: () => boolean = () => true,
     onError?: (error: unknown) => void,
+    purpose: 'automatic' | 'manual' = 'manual',
 ): Promise<ReferenceScannerStateSnapshot> {
     if (!isCurrent()) throw new Error('Reference refresh cancelled.');
+    const initial = useProjectStore.getState();
+    if (purpose === 'manual') flushProjectSceneDocuments('reference scan');
+    const current = useProjectStore.getState();
+    if (!isCurrent() || current.projectGeneration !== initial.projectGeneration || current.projectPath !== initial.projectPath) throw new Error('Reference refresh cancelled.');
+    const sourceErrors = currentSceneDocumentErrors();
+    if (sourceErrors.length > 0) throw new Error(`Reference scan is incomplete. Fix scene source first.\n${sourceErrors.join('\n')}`);
     const project = useProjectStore.getState();
     const ownsRequest = referenceScanOwnership.begin(project, useProjectStore.getState, isCurrent);
     let nextState: ReferenceScannerStateSnapshot;

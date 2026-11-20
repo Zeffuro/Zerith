@@ -7,6 +7,7 @@ import {
     looksLikeMacrosObject,
     looksLikeSceneFile,
 } from './projectOpeners';
+import { isWriterScenePath } from './sceneDocuments/reader';
 
 const FILE_BACKED_TAB_KINDS = new Set<string>(['engineConfig', 'json', 'manifest', 'text']);
 const SHEET_TAB_KINDS = new Set<string>(['audiosheet', 'spritesheet']);
@@ -18,7 +19,18 @@ export async function activateWorkbenchTab(tabId: string) {
     const tab = ws.tabs.find((t) => t.id === tabId);
     if (!tab) return;
 
+    const previous = ws.tabs.find(entry => entry.id === ws.activeTabId);
+    if (previous && previous.id !== tabId && isWriterScenePath(previous.path)) {
+        const { closeSceneDocumentHistoryGroup } = await import('./sceneDocuments/history');
+        if (sequence !== activationSequence) return;
+        closeSceneDocumentHistoryGroup(previous.path);
+    }
     ws.setActiveTab(tabId);
+    if (isWriterScenePath(tab.path)) {
+        const { openWriterSceneDocument } = await import('./sceneDocuments/open');
+        await openWriterSceneDocument(tab.path, undefined, () => sequence === activationSequence && useWorkbenchStore.getState().activeTabId === tabId);
+        return;
+    }
 
     if (tab.kind === 'asset') {
         if (tab.assetPath) applyAssetSelection(tab.assetPath);

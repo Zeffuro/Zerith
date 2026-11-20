@@ -1,17 +1,31 @@
 import type { LocaleBundle, Script } from '@zeffuro/zerith-core';
 
-import { collectTextLocalizationReferences, resolveLocalizedText } from '@zeffuro/zerith-core/utils/Localization';
-
 import type { ScriptPath } from '../../utils/scriptPathUtilities';
 
+import { localizationEntryKey, ownLocalizationText, ownLocalizationValue, parseLocalizationEntryKey, setOwnLocalizationValue } from '../../services/localizationRecords';
+import { clearLocalizationSourceHashes, localizationReviewStatus, localizationStoredSourceHash } from './localizationReview';
+import { buildLocalizationSourceCatalog, type LocalizationSourceEntry } from './localizationSourceCatalog';
+import { localizationTextLength } from './localizationSourceHash';
+
 export type LocalizationPanelRow = {
+    hasTranslation?: boolean;
     issueSeverity: LocalizationPanelRowIssueSeverity;
     kind: 'choice-option' | 'dialogue' | 'unused';
+    lengthUnit?: 'code points' | 'graphemes';
     lineId: string;
     locations: LocalizationPanelRowLocation[];
     namespace: string;
+    reviewHash?: string;
+    reviewStatus?: LocalizationReviewStatus;
+    sourceHash?: string;
+    sourceLength?: number;
+    sources?: LocalizationSourceVariant[];
     sourceText: string;
+    speakers?: string[];
     status: LocalizationPanelRowStatus;
+    tags?: string[];
+    targetLength?: number;
+    units?: string[];
     value: string;
 };
 
@@ -19,11 +33,10 @@ export type LocalizationPanelRowFilter = {
     issueSeverity?: 'all' | LocalizationPanelRowIssueSeverity;
     namespace?: string;
     query?: string;
+    reviewStatus?: 'all' | LocalizationReviewStatus;
     status?: 'all' | LocalizationPanelRowStatus;
 };
-
 export type LocalizationPanelRowIssueSeverity = 'error' | 'none' | 'warning';
-
 export type LocalizationPanelRowLocation = {
     path: ScriptPath;
     sceneName: string;
@@ -33,13 +46,23 @@ export type LocalizationPanelRowLocation = {
 export type LocalizationPanelRowStatus = 'missing' | 'same' | 'translated' | 'unused';
 
 export type LocalizationPanelSummary = {
+    completionPercent: number;
+    conflicts: number;
+    empty: number;
+    filled: number;
     missing: number;
     namespaces: string[];
+    needsReview: number;
+    reviewed: number;
     same: number;
+    sourceEntries: number;
     total: number;
     translated: number;
+    untracked: number;
     unused: number;
 };
+
+export type LocalizationReviewStatus = 'conflict' | 'needs-review' | 'reviewed' | 'untracked' | 'unused';
 
 export type LocalizationRoundTripDocument = {
     entries: LocalizationRoundTripEntry[];
@@ -58,76 +81,65 @@ export type LocalizationRoundTripEntry = {
 };
 
 export type LocalizationSceneInputs = {
+    macroNamespaces?: Record<string, string | undefined>;
+    macros?: Record<string, Script>;
     sceneNamespaces: Record<string, string | undefined>;
     scenePaths: Record<string, string | undefined>;
     scenes: Record<string, Script>;
 };
 
+export type LocalizationSourceOccurrence = {
+    after?: string;
+    before?: string;
+    optionIndex?: number;
+    path: ScriptPath;
+    sourcePath?: string;
+    unitKind: 'macro' | 'scene';
+    unitName: string;
+};
+
+export type LocalizationSourceVariant = {
+    hash: string;
+    kind: 'choice-option' | 'dialogue';
+    occurrences: LocalizationSourceOccurrence[];
+    speakers: string[];
+    tags: string[];
+    text: string;
+};
+
 export function buildLocalizationPanelRows(
     input: LocalizationSceneInputs,
     bundle?: LocaleBundle,
+    catalog: readonly LocalizationSourceEntry[] = buildLocalizationSourceCatalog(input),
 ): LocalizationPanelRow[] {
     const grouped = new Map<string, LocalizationPanelRow>();
-
-    for (const [sceneName, commands] of Object.entries(input.scenes)) {
-        const namespace = input.sceneNamespaces[sceneName] ?? toDefaultSceneNamespace(sceneName);
-        const references = collectTextLocalizationReferences(commands, { namespace });
-
-        for (const reference of references) {
-            const key = toEntryKey(namespace, reference.lineId);
-            const existing = grouped.get(key);
-            const location = {
-                path: reference.path,
-                sceneName,
-                sourcePath: input.scenePaths[sceneName],
-            };
-
-            if (existing) {
-                existing.locations.push(location);
-                continue;
-            }
-
-            const value = bundle
-                ? resolveLocalizedText(bundle, reference.lineId, { namespace }) ?? ''
-                : '';
-            const status = toRowStatus(value, reference.text);
-            grouped.set(key, {
-                issueSeverity: toRowIssueSeverity(status),
-                kind: reference.kind ?? 'dialogue',
-                lineId: reference.lineId,
-                locations: [location],
-                namespace,
-                sourceText: reference.text,
-                status,
-                value,
-            });
+    for (const entry of catalog) {
+        const source = entry.variants[0];
+        const translation = ownLocalizationText(bundle, entry.namespace, entry.lineId);
+        const value = translation ?? '';
+        const status = toRowStatus(value, source.text);
+        const sourceLength = localizationTextLength(source.text);
+        const reviewStatus = localizationReviewStatus(bundle, entry.namespace, entry.lineId, source.hash, entry.variants.length > 1);
+        const occurrences = entry.variants.flatMap(variant => variant.occurrences);
+        grouped.set(localizationEntryKey(entry.namespace, entry.lineId), {
+            hasTranslation: translation !== undefined,
+            issueSeverity: reviewStatus === 'conflict' ? 'error' : (reviewStatus === 'needs-review' ? 'warning' : toRowIssueSeverity(status === 'missing' && translation !== undefined ? 'translated' : status)),
+            kind: source.kind, lengthUnit: sourceLength.unit, lineId: entry.lineId,
+            locations: occurrences.filter(occurrence => occurrence.unitKind === 'scene').map(occurrence => ({ path: occurrence.path, sceneName: occurrence.unitName, sourcePath: occurrence.sourcePath })),
+            namespace: entry.namespace, reviewHash: localizationStoredSourceHash(bundle, entry.namespace, entry.lineId), reviewStatus, sourceHash: source.hash, sourceLength: sourceLength.count, sources: entry.variants,
+            sourceText: source.text, speakers: [...new Set(entry.variants.flatMap(variant => variant.speakers))].toSorted(), status,
+            tags: [...new Set(entry.variants.flatMap(variant => variant.tags))].toSorted(), targetLength: localizationTextLength(value).count,
+            units: [...new Set(occurrences.map(occurrence => `${occurrence.unitKind} ${occurrence.unitName}`))].toSorted(), value,
+        });
+    }
+    for (const [namespace, entries] of Object.entries(bundle?.namespaces ?? {})) {
+        for (const [lineId, value] of Object.entries(entries)) {
+            const key = localizationEntryKey(namespace, lineId);
+            if (!grouped.has(key)) grouped.set(key, { hasTranslation: true, issueSeverity: 'warning', kind: 'unused', lineId, locations: [], namespace,
+                reviewHash: localizationStoredSourceHash(bundle, namespace, lineId), reviewStatus: 'unused', sourceText: '', status: 'unused', value });
         }
     }
-
-    if (bundle) {
-        for (const [namespace, entries] of Object.entries(bundle.namespaces)) {
-            for (const [lineId, value] of Object.entries(entries)) {
-                const key = toEntryKey(namespace, lineId);
-                if (grouped.has(key)) continue;
-
-                grouped.set(key, {
-                    issueSeverity: 'warning',
-                    kind: 'unused',
-                    lineId,
-                    locations: [],
-                    namespace,
-                    sourceText: '',
-                    status: 'unused',
-                    value,
-                });
-            }
-        }
-    }
-
-    return [...grouped.values()].toSorted((left, right) => (
-        left.namespace.localeCompare(right.namespace)
-        || left.lineId.localeCompare(right.lineId)
-    ));
+    return [...grouped.values()].toSorted((left, right) => left.namespace.localeCompare(right.namespace) || left.lineId.localeCompare(right.lineId));
 }
 
 export function createLocaleBundleFromRows(locale: string, rows: LocalizationPanelRow[]): LocaleBundle {
@@ -140,9 +152,10 @@ export function createLocaleBundleFromRows(locale: string, rows: LocalizationPan
 
     for (const row of rows) {
         if (row.status === 'unused') continue;
-        const namespace = bundle.namespaces[row.namespace] ?? {};
-        namespace[row.lineId] = row.sourceText;
-        bundle.namespaces[row.namespace] = namespace;
+        if (row.reviewStatus === 'conflict') throw new Error(`Conflicting source ID ${row.namespace}:${row.lineId}. Resolve it before creating a locale.`);
+        const namespace = ownLocalizationValue(bundle.namespaces, row.namespace) ?? {};
+        setOwnLocalizationValue(namespace, row.lineId, row.sourceText);
+        setOwnLocalizationValue(bundle.namespaces, row.namespace, namespace);
     }
 
     return sortLocaleBundle(bundle);
@@ -151,21 +164,33 @@ export function createLocaleBundleFromRows(locale: string, rows: LocalizationPan
 export function createLocalizationPanelSummary(rows: readonly LocalizationPanelRow[]): LocalizationPanelSummary {
     const namespaces = new Set<string>();
     const summary: LocalizationPanelSummary = {
-        missing: 0,
-        namespaces: [],
+        completionPercent: 0, conflicts: 0, empty: 0, filled: 0, missing: 0, namespaces: [], needsReview: 0, reviewed: 0,
         same: 0,
+        sourceEntries: 0,
         total: rows.length,
         translated: 0,
+        untracked: 0,
         unused: 0,
     };
 
     for (const row of rows) {
         namespaces.add(row.namespace);
-        summary[row.status] += 1;
+        if (row.status === 'missing' && row.hasTranslation) summary.empty++;
+        else summary[row.status] += 1;
+        if (row.status !== 'unused') {
+            summary.sourceEntries++;
+            const review = row.reviewStatus ?? 'untracked';
+            if (review === 'conflict') summary.conflicts++;
+            if (review === 'needs-review') summary.needsReview++;
+            if (review === 'untracked') summary.untracked++;
+            if ((row.hasTranslation ?? row.status !== 'missing') && review !== 'conflict') summary.filled++;
+            if ((row.hasTranslation ?? row.status !== 'missing') && review === 'reviewed') summary.reviewed++;
+        }
     }
 
     return {
         ...summary,
+        completionPercent: summary.sourceEntries === 0 ? 0 : Math.round(100 * summary.filled / summary.sourceEntries),
         namespaces: [...namespaces].toSorted((left, right) => left.localeCompare(right)),
     };
 }
@@ -178,14 +203,15 @@ export function createLocalizationRoundTripDocument(
     return {
         entries: rows
             .map((row) => {
-                const key = toEntryKey(row.namespace, row.lineId);
+                if (row.reviewStatus === 'conflict') throw new Error(`Conflicting source ID ${row.namespace}:${row.lineId}. Resolve it before exporting.`);
+                const key = localizationEntryKey(row.namespace, row.lineId);
                 return {
                     kind: row.kind,
                     lineId: row.lineId,
                     namespace: row.namespace,
                     sourceText: row.sourceText,
                     status: row.status,
-                    value: draftValues[key] ?? row.value,
+                    value: ownLocalizationValue(draftValues, key) ?? row.value,
                 };
             })
             .toSorted((left, right) => (
@@ -201,8 +227,8 @@ export function createLocalizationRoundTripDocument(
 export function createMissingLocaleEntryDrafts(rows: readonly LocalizationPanelRow[]): Record<string, string> {
     const updates: Record<string, string> = {};
     for (const row of rows) {
-        if (row.status !== 'missing') continue;
-        updates[toEntryKey(row.namespace, row.lineId)] = row.sourceText;
+        if (row.status !== 'missing' || row.hasTranslation || row.reviewStatus === 'conflict') continue;
+        setOwnLocalizationValue(updates, localizationEntryKey(row.namespace, row.lineId), row.sourceText);
     }
     return updates;
 }
@@ -213,7 +239,7 @@ export function createTranslatorImportDrafts(
     const document = parseLocalizationRoundTripDocument(value);
     const updates: Record<string, string> = {};
     for (const entry of document.entries) {
-        updates[toEntryKey(entry.namespace, entry.lineId)] = entry.value;
+        setOwnLocalizationValue(updates, localizationEntryKey(entry.namespace, entry.lineId), entry.value);
     }
 
     return {
@@ -230,19 +256,22 @@ export function filterLocalizationPanelRows(
     const namespace = filter.namespace?.trim();
 
     return rows.filter((row) => {
-        if (filter.status && filter.status !== 'all' && row.status !== filter.status) return false;
+        if (filter.reviewStatus && filter.reviewStatus !== 'all' && (row.reviewStatus ?? 'untracked') !== filter.reviewStatus) return false;
+        if (filter.status && filter.status !== 'all' && (row.status !== filter.status || filter.status === 'missing' && row.hasTranslation)) return false;
         if (filter.issueSeverity && filter.issueSeverity !== 'all' && row.issueSeverity !== filter.issueSeverity) return false;
-        if (namespace && namespace !== 'all' && row.namespace !== namespace) return false;
+        if (namespace && row.namespace !== namespace) return false;
         if (!normalizedQuery) return true;
 
         return [
             row.lineId,
-            toEntryKey(row.namespace, row.lineId),
+            `${row.namespace}:${row.lineId}`,
             row.namespace,
             row.sourceText,
             row.value,
             row.status,
             row.kind,
+            ...(row.speakers ?? []), ...(row.tags ?? []), ...(row.units ?? []),
+            ...row.sources?.flatMap(source => source.occurrences.flatMap(occurrence => [occurrence.before ?? '', occurrence.after ?? ''])) ?? [],
         ].some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
     });
 }
@@ -262,7 +291,7 @@ export function pruneUnusedLocaleBundleEntries(
     const unusedKeys = new Set(
         rows
             .filter((row) => row.status === 'unused')
-            .map((row) => toEntryKey(row.namespace, row.lineId)),
+            .map((row) => localizationEntryKey(row.namespace, row.lineId)),
     );
     if (unusedKeys.size === 0) return sortLocaleBundle(bundle);
 
@@ -273,18 +302,18 @@ export function pruneUnusedLocaleBundleEntries(
 
     for (const [namespace, entries] of Object.entries(bundle.namespaces)) {
         const nextEntries = Object.fromEntries(
-            Object.entries(entries).filter(([lineId]) => !unusedKeys.has(toEntryKey(namespace, lineId))),
+            Object.entries(entries).filter(([lineId]) => !unusedKeys.has(localizationEntryKey(namespace, lineId))),
         );
         if (Object.keys(nextEntries).length > 0) {
-            next.namespaces[namespace] = nextEntries;
+            setOwnLocalizationValue(next.namespaces, namespace, nextEntries);
         }
     }
 
-    return sortLocaleBundle(next);
+    return sortLocaleBundle(clearLocalizationSourceHashes(next, unusedKeys));
 }
 
 export function toLocalizationEntryKey(namespace: string, lineId: string): string {
-    return toEntryKey(namespace, lineId);
+    return localizationEntryKey(namespace, lineId);
 }
 
 export function updateLocaleBundleEntries(
@@ -301,15 +330,17 @@ export function updateLocaleBundleEntries(
         ),
     };
 
+    const changed: string[] = [];
     for (const [key, value] of Object.entries(updates)) {
-        const [namespace, lineId] = splitEntryKey(key);
+        const [namespace, lineId] = parseLocalizationEntryKey(key);
         if (!namespace || !lineId) continue;
-        const namespaceEntries = next.namespaces[namespace] ?? {};
-        namespaceEntries[lineId] = value;
-        next.namespaces[namespace] = namespaceEntries;
+        const namespaceEntries = ownLocalizationValue(next.namespaces, namespace) ?? {};
+        if (ownLocalizationValue(namespaceEntries, lineId) !== value) changed.push(key);
+        setOwnLocalizationValue(namespaceEntries, lineId, value);
+        setOwnLocalizationValue(next.namespaces, namespace, namespaceEntries);
     }
 
-    return sortLocaleBundle(next);
+    return sortLocaleBundle(clearLocalizationSourceHashes(next, changed));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -403,20 +434,6 @@ function sortLocaleBundle(bundle: LocaleBundle): LocaleBundle {
                 ]),
         ),
     };
-}
-
-function splitEntryKey(key: string): [string | undefined, string | undefined] {
-    const separatorIndex = key.indexOf(':');
-    if (separatorIndex === -1) return [undefined, undefined];
-    return [key.slice(0, separatorIndex), key.slice(separatorIndex + 1)];
-}
-
-function toDefaultSceneNamespace(sceneName: string): string {
-    return `scene.${sceneName}`;
-}
-
-function toEntryKey(namespace: string, lineId: string): string {
-    return `${namespace}:${lineId}`;
 }
 
 function toRowIssueSeverity(status: LocalizationPanelRowStatus): LocalizationPanelRowIssueSeverity {

@@ -2,11 +2,18 @@ import { Sprite, Texture } from 'pixi.js';
 
 import type { IAssetManager, IDisplayManager, IEventBus, IStateManager } from '../interfaces/managers';
 import type { SaveState } from '../managers/SaveManager';
-import type { BaseCommand, CommandHandler } from '../types';
+import type { BaseCommand, CommandHandler, ExecutionContext, SystemState } from '../types';
 
+import { captureRestoreFields } from '../runtime/jointRestoreGuards';
+import { presentationExecutionSignal } from '../runtime/presentationExecution';
+import { registerPresentationRestorer, skipRestoredPresentationNotification } from '../runtime/presentationRestore';
+import { registerPresentationRestoreOwner } from '../runtime/presentationRestoreOwnership';
+import { loadTextureAsset } from '../runtime/textureAssets';
+import { emitVisualDescription } from '../runtime/visualDescription';
 import { Logger } from '../utils/Logger';
 
 export interface BackgroundCommand extends BaseCommand {
+    altText?: string;
     assetUrl: string;
     type: 'background';
 }
@@ -34,6 +41,16 @@ export class BackgroundHandler implements CommandHandler<BackgroundCommand> {
         this.state = state;
         this.events = events;
         this.events.on('state:loaded', this.handleStateLoaded);
+        const restore = this.restoreSystem.bind(this);
+        const bindings = captureRestoreFields(this, ['assets', 'destroyed', 'display', 'state', 'events']);
+        if (new.target === BackgroundHandler) registerPresentationRestorer(this, { current: bindings, restore: (system, owns) => restore(system, owns) });
+        const execute = this.execute;
+        if (new.target === BackgroundHandler) registerPresentationRestoreOwner(this, { capture: () => {
+            const fields = captureRestoreFields(this, ['destroyed', 'loadSequence', 'assets', 'display', 'state', 'sprite']);
+            if (!Number.isSafeInteger(this.loadSequence) || this.loadSequence >= Number.MAX_SAFE_INTEGER) throw new Error('Background lifetime is invalid.');
+            return { current: () => fields() && Object.getOwnPropertyDescriptor(this, 'execute')?.value === execute && !this.destroyed,
+                retire: () => { this.loadSequence++; } };
+        } });
     }
 
     public destroy() {
@@ -42,18 +59,20 @@ export class BackgroundHandler implements CommandHandler<BackgroundCommand> {
         this.reset();
     }
 
-    execute = async (command: BackgroundCommand) => {
-        if (this.destroyed) return;
+    execute = async (command: BackgroundCommand, context?: ExecutionContext, owns: () => boolean = () => true) => {
+        const signal = presentationExecutionSignal(context);
+        if (!owns() || this.destroyed || signal?.aborted) return;
         const sequence = ++this.loadSequence;
+        const current = () => !signal?.aborted && owns() && this.isCurrent(sequence);
         const { assetUrl } = command;
         let texture: Texture | undefined;
         try {
-            texture = await this.assets.load<Texture>(assetUrl);
+            texture = await loadTextureAsset<Texture>(this.assets, assetUrl);
         } catch (error) {
-            if (!this.isCurrent(sequence)) return;
+            if (!current()) return;
             throw error;
         }
-        if (!this.isCurrent(sequence)) return;
+        if (!current()) return;
         if (!texture) {
             throw new Error(`Failed to load background texture: ${assetUrl}`);
         }
@@ -69,7 +88,9 @@ export class BackgroundHandler implements CommandHandler<BackgroundCommand> {
             this.display.getLayer('background').addChild(this.sprite);
         }
 
+        if (!current()) return;
         this.state.system.background = assetUrl;
+        emitVisualDescription(this.events, command.altText, current);
     };
 
     public reset(): void {
@@ -79,7 +100,14 @@ export class BackgroundHandler implements CommandHandler<BackgroundCommand> {
         this.sprite = undefined;
     }
 
+    public async restoreSystem(system: SystemState, owns: () => boolean = () => true): Promise<void> {
+        if (!owns()) return;
+        this.reset();
+        if (owns() && system.background) await this.execute({ assetUrl: system.background, type: 'background' }, undefined, owns);
+    }
+
     private readonly handleStateLoaded = (saveData: SaveState) => {
+        if (skipRestoredPresentationNotification(this, saveData)) return;
         this.reset();
         if (!saveData.system.background) return;
         const loading = this.execute({ assetUrl: saveData.system.background, type: 'background' });

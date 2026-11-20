@@ -22,7 +22,7 @@ async function createContext(script: BaseCommand[]) {
     const events = new EventBus();
     const logger = new Logger('[Continuation test]');
     vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
     const scenes = new SceneManager({ assets: { preloadSceneAssets: vi.fn(async () => {}) }, events, logger });
     scenes.loadScenes({ intro: script });
     await scenes.jumpToScene('intro');
@@ -36,7 +36,7 @@ async function createContext(script: BaseCommand[]) {
         new CallHandler(logger, scenes, flow), new BlockHandler(flow), new SetHandler(state),
         new IfHandler(flow, items, state), new ForHandler(flow), new WhileHandler(flow, logger, items, state), new GotoHandler(logger, scenes),
     ]);
-    return { events, flow, restored, scenes, seen, state };
+    return { error, events, flow, restored, scenes, seen, state };
 }
 
 async function reload(context: Awaited<ReturnType<typeof createContext>>) {
@@ -60,6 +60,22 @@ async function settle() {
 const increment: BaseCommand = { key: 'count', op: 'add', type: 'set', value: 1 };
 
 describe('flow save continuation', () => {
+    it('refuses unsafe eager expansion before iterator or body state changes', async () => {
+        const context = await createContext([
+            { body: [increment, dialogue('Unsafe body')], from: 0, iterator: 'iteration', to: 50_000, type: 'for' },
+            dialogue('After'),
+        ]);
+        context.state.set('count', 0);
+        context.state.set('iteration', 7);
+        context.flow.start();
+        await settle();
+        expect(context.error).toHaveBeenCalledWith(expect.stringContaining('For loop expansion exceeds'));
+        expect(context.state.get('count')).toBe(0);
+        expect(context.state.get('iteration')).toBe(7);
+        expect(context.seen).toEqual(['After']);
+        expect(context.flow.isBusy).toBe(false);
+    });
+
     it('replays the current macro dialogue then resumes its exact tail before the root', async () => {
         const context = await createContext([{ name: 'greeting', type: 'call' }, dialogue('Root after')]);
         context.scenes.registerTemplate('greeting', [dialogue('Macro first'), dialogue('Macro second')]);

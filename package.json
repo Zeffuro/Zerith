@@ -19,12 +19,17 @@
     "packages/*"
   ],
   "overrides": {
-    "brace-expansion": "5.0.12",
-    "flatted": "3.4.2",
+    "brace-expansion": "5.0.13",
+    "flatted": "3.4.4",
     "handlebars": "4.7.10",
-    "dompurify": "3.4.17"
+    "dompurify": "3.4.18",
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.8"
+    }
   },
   "scripts": {
+    "docs:commands": "node scripts/generate-command-reference.mjs",
+    "check:commands": "node scripts/generate-command-reference.mjs --check",
     "dev:player": "npm run dev --workspace=@zeffuro/zerith-player",
     "dev:editor": "npm run tauri dev --workspace=zerith-editor",
     "dev:editor:web": "npm run dev --workspace=zerith-editor -- --host 127.0.0.1 --open",
@@ -58,20 +63,21 @@
     "test:editing": "playwright test -c playwright.config.mjs --grep \"sustained multi-tab\"",
     "test:visual:update": "playwright test -c playwright.config.mjs --update-snapshots",
     "version:editor": "node scripts/bump-editor-version.mjs",
-    "version:npm": "node scripts/bump-npm-package-versions.mjs"
+    "version:npm": "node scripts/bump-npm-package-versions.mjs",
+    "test:export-paths": "node --test packages/player/scripts/export-paths.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.63.0",
-    "eslint": "^10.11.0",
-    "eslint-plugin-boundaries": "^6.0.2",
-    "eslint-plugin-import-x": "^4.17.1",
-    "eslint-plugin-perfectionist": "^5.12.1",
+    "@playwright/test": "^1.65.1",
+    "eslint": "^10.15.0",
+    "eslint-plugin-boundaries": "^7.4.4",
+    "eslint-plugin-import-x": "^4.18.1",
+    "eslint-plugin-perfectionist": "^5.14.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-unicorn": "^65.0.1",
-    "globals": "^17.13.0",
+    "globals": "^17.14.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.71.0",
-    "vitest": "^4.1.12"
+    "typescript-eslint": "^8.72.2",
+    "vitest": "^5.1.0"
   }
 }

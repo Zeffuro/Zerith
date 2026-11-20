@@ -7,6 +7,7 @@ export interface DialogueLayoutConfig {
     boxY?: number;
     messageStyle?: Partial<TextStyleOptions>;
     nameStyle?: Partial<TextStyleOptions>;
+    textScale?: number;
 }
 
 export interface DialogueLayoutMetrics {
@@ -43,14 +44,17 @@ export function calculateDialogueLayout(options: {
 
     const maxBoxWidth = Math.max(1, displayWidth - margin * 2);
     const maxBoxHeight = Math.max(1, displayHeight - margin * 2);
-    const defaultBoxHeight = Math.max(displayHeight * 0.3, Math.min(160, displayHeight * 0.45));
+    const textScale = options.config.textScale ?? 1;
+    const messageSize = coerceFontSize(options.config.messageStyle?.fontSize, 28);
+    const messageBaseFontSize = messageSize * textScale;
+    const nameBaseFontSize = coerceFontSize(options.config.nameStyle?.fontSize, Math.max(32, messageSize + 4)) * textScale;
+    const readableHeight = padding * 2 + nameBaseFontSize * 1.35 + messageBaseFontSize * 3.45;
+    const defaultBoxHeight = Math.min(displayHeight * 0.82, Math.max(displayHeight * 0.3, Math.min(160, displayHeight * 0.45), readableHeight));
     const boxWidth = clamp(options.config.boxWidth ?? maxBoxWidth, 1, maxBoxWidth);
     const boxHeight = clamp(options.config.boxHeight ?? defaultBoxHeight, 1, maxBoxHeight);
     const boxX = clamp(options.config.boxX ?? margin, 0, Math.max(0, displayWidth - boxWidth));
     const boxY = clamp(options.config.boxY ?? (displayHeight - boxHeight - margin), 0, Math.max(0, displayHeight - boxHeight));
 
-    const messageBaseFontSize = coerceFontSize(options.config.messageStyle?.fontSize, 28);
-    const nameBaseFontSize = coerceFontSize(options.config.nameStyle?.fontSize, Math.max(32, messageBaseFontSize + 4));
     const availableTextHeight = Math.max(1, boxHeight - padding * 2);
     const nameFontSize = clamp(nameBaseFontSize, 10, Math.max(10, availableTextHeight * 0.36));
     const messageFontSize = clamp(messageBaseFontSize, 10, Math.max(10, availableTextHeight * 0.32));

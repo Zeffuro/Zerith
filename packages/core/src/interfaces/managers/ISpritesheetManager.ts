@@ -10,6 +10,7 @@ export interface ISpritesheetManager extends IBaseManager {
     getFrameNames(atlasUrl: string): string[];
     has(atlasUrl: string): boolean;
     load(config: SpritesheetConfig): Promise<unknown>;
+    setImageResolver?(resolver: (url: string) => string, scope: () => string, snapshot?: () => (url: string) => string): void;
     setResolver(resolver: AssetResolver): void;
 }
 

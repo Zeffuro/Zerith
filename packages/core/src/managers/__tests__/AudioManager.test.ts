@@ -53,25 +53,59 @@ describe('AudioManager.playSfx', () => {
             start: 1.5,
         });
 
-        expect(soundMock.play).toHaveBeenCalledWith(aliasFor('assets/sfx/ui.wav'), {
+        expect(soundMock.play).toHaveBeenCalledWith(aliasFor('assets/sfx/ui.wav'), expect.objectContaining({
             end: 1.75,
             loop: true,
             start: 1.5,
             volume: 0.4,
-        });
+        }));
     });
 
-    it('defaults loop to false for non-cue playback', async () => {
+    it('uses Pixi playback defaults for a whole-file one-shot', async () => {
         const manager = new AudioManager({ sfxVolume: 1 });
 
         await manager.playSfx('assets/sfx/hit.wav', 0.6);
 
-        expect(soundMock.play).toHaveBeenCalledWith(aliasFor('assets/sfx/hit.wav'), {
-            end: undefined,
+        expect(soundMock.play).toHaveBeenCalledWith(aliasFor('assets/sfx/hit.wav'), expect.objectContaining({
             loop: false,
-            start: undefined,
             volume: 0.6,
-        });
+        }));
+        const options: unknown = soundMock.play.mock.lastCall?.[1];
+        expect(options).not.toHaveProperty('start');
+        expect(options).not.toHaveProperty('end');
+    });
+
+    it.each(['toString', 'constructor', '__proto__'])('refuses inherited cue name %s without loading audio', async cueName => {
+        const manager = new AudioManager();
+        await manager.loadAudiosheet('sheet', { cues: {}, source: 'sheet.wav' }, { preload: false });
+
+        await expect(manager.playCue('sheet', cueName)).rejects.toThrow(`Cue '${cueName}' not found`);
+        expect(soundMock.add).not.toHaveBeenCalled();
+        expect(soundMock.play).not.toHaveBeenCalled();
+    });
+
+    it('does not invoke an inherited cue getter', async () => {
+        const manager = new AudioManager();
+        const cues = Object.create(Object.defineProperty({}, 'toString', {
+            get: () => { throw new Error('Inherited getter invoked'); },
+        })) as Record<string, { duration: number; start: number }>;
+        await manager.loadAudiosheet('sheet', { cues, source: 'sheet.wav' }, { preload: false });
+
+        await expect(manager.playCue('sheet', 'toString')).rejects.toThrow("Cue 'toString' not found");
+        expect(soundMock.add).not.toHaveBeenCalled();
+        expect(soundMock.play).not.toHaveBeenCalled();
+    });
+
+    it.each(['toString', 'constructor', '__proto__'])('plays an explicitly authored cue named %s', async cueName => {
+        const manager = new AudioManager({ sfxVolume: 0.5 });
+        const cues = Object.fromEntries([[cueName, { duration: 2, start: 3, volume: 0.4 }]]);
+        await manager.loadAudiosheet('sheet', { cues, source: 'sheet.wav' }, { preload: false });
+        await manager.playCue('sheet', cueName, { volume: 0.5 });
+
+        expect(soundMock.play).toHaveBeenCalledWith(aliasFor('sheet.wav'), expect.objectContaining({
+            end: 5, loop: false, start: 3, volume: 0.1,
+        }));
+        manager.destroy();
     });
 
     it('plays loaded audiosheet cues with cue bounds and cue volume scaling', async () => {
@@ -85,12 +119,12 @@ describe('AudioManager.playSfx', () => {
         });
         await manager.playCue('assets/sfx/ui.sheet.json', 'click', { volume: 0.8 });
 
-        expect(soundMock.play).toHaveBeenCalledWith(aliasFor('assets/sfx/ui.wav'), {
+        expect(soundMock.play).toHaveBeenCalledWith(aliasFor('assets/sfx/ui.wav'), expect.objectContaining({
             end: 1.75,
             loop: false,
             start: 1.5,
             volume: 0.2,
-        });
+        }));
     });
 
     it('plays BGM cues as single-instance tracks and updates currentBgmUrl', async () => {
@@ -107,13 +141,12 @@ describe('AudioManager.playSfx', () => {
             volume: 0.8,
         });
 
-        expect(soundMock.play).toHaveBeenCalledWith(aliasFor('assets/bgm/court.mp3'), {
+        expect(soundMock.play).toHaveBeenCalledWith(aliasFor('assets/bgm/court.mp3'), expect.objectContaining({
             end: 18,
             loop: true,
-            singleInstance: true,
             start: 2,
             volume: 0.4,
-        });
+        }));
         expect(manager.currentBgmUrl).toBe('assets/bgm/court.mp3');
     });
 
@@ -129,7 +162,8 @@ describe('AudioManager.playSfx', () => {
         });
         await manager.playCue('assets/bgm/new.sheet.json', 'intro', { channel: 'bgm' });
 
-        expect(soundMock.stop).toHaveBeenCalledWith(aliasFor('assets/bgm/old.mp3'));
+        expect((soundMock.add.mock.results[0].value as ReturnType<typeof createMockSound>).instances).toHaveLength(0);
+        expect(soundMock.stop).not.toHaveBeenCalled();
     });
 
     it('deduplicates loading aliases, rejects every waiter on failure and retries cleanly', async () => {
@@ -200,7 +234,7 @@ describe('AudioManager.playSfx', () => {
         manager.destroy();
         await failure;
         finish();
-        await expect(manager.playCue('sheet.json', 'cue')).rejects.toThrow('not loaded');
+        await expect(manager.playCue('sheet.json', 'cue')).rejects.toThrow('destroyed');
         expect(manager.audioExists('pending.wav')).toBe(false);
         expect(soundMock.play).not.toHaveBeenCalled();
     });

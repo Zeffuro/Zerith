@@ -1,5 +1,8 @@
 {
   "$schema": "zerith/engine-config",
+  "audio": {
+    "defaultBlipUrl": null
+  },
   "display": {
     "height": 720,
     "layers": [

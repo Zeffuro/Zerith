@@ -16,6 +16,7 @@ import {
 } from '../../../utils/scriptPathUtilities';
 import { MAX_HISTORY } from '../constants';
 import { isRootIndexPath } from '../helpers';
+import { commitSceneMutation } from '../sourceBridge';
 
 type PathOpsSlice = Pick<
     ScriptState,
@@ -42,6 +43,7 @@ export const createPathOpsSlice = (
 ): PathOpsSlice => ({
     addNodeAtPath: (arrayPath, node, index) =>
         set((state) => {
+            if (commitSceneMutation({ index, kind: 'insert', node, parentPath: arrayPath })) return {};
             const array = getAtPath<EditorNode[]>(state.rootScript, arrayPath);
             if (!Array.isArray(array)) return {};
             const at = index === undefined ? array.length : index;
@@ -56,6 +58,7 @@ export const createPathOpsSlice = (
 
     deleteNodeByPath: (nodePath) =>
         set((state) => {
+            if (commitSceneMutation({ kind: 'delete', paths: [nodePath] })) return {};
             const [nextRoot] = removeNodeAtPath(state.rootScript, nodePath);
             const selected = state.selectedNodePath;
             const isSameSelected =
@@ -73,6 +76,7 @@ export const createPathOpsSlice = (
 
     deleteNodesByPaths: (paths) =>
         set((state) => {
+            if (commitSceneMutation({ kind: 'delete', paths })) return {};
             const rootIndices = paths
                 .filter((p) => p.length === 1 && typeof p[0] === 'number')
                 .map((p) => p[0] as number)
@@ -98,6 +102,7 @@ export const createPathOpsSlice = (
 
     duplicateNodeByPath: (nodePath) =>
         set((state) => {
+            if (commitSceneMutation({ kind: 'duplicate', paths: [nodePath] })) return {};
             const node = getAtPath<EditorNode>(state.rootScript, nodePath);
             if (node === undefined) return {};
 
@@ -125,6 +130,7 @@ export const createPathOpsSlice = (
 
     duplicateNodesByPaths: (paths) =>
         set((state) => {
+            if (commitSceneMutation({ kind: 'duplicate', paths })) return {};
             const indices = paths
                 .filter((path) => isRootIndexPath(path))
                 .map((p) => p[0])
@@ -167,6 +173,7 @@ export const createPathOpsSlice = (
 
     moveNodeByPath: (sourceNodePath, targetArrayPath, targetIndex) =>
         set((state) => {
+            if (commitSceneMutation({ index: targetIndex, kind: 'move', parentPath: targetArrayPath, paths: [sourceNodePath] })) return {};
             const nextRoot = moveNodeByPathUtility(state.rootScript, sourceNodePath, targetArrayPath, targetIndex);
 
             const selected = state.selectedNodePath;
@@ -204,6 +211,7 @@ export const createPathOpsSlice = (
                 .toSorted((a, b) => a - b);
 
             if (!isRootTarget || rootIndices.length <= 1) return {};
+            if (commitSceneMutation({ index: targetIndex, kind: 'move', parentPath: targetArrayPath, paths: rootIndices.map(index => [index]) })) return {};
 
             const first = rootIndices[0];
             const last = rootIndices.at(-1)!;
@@ -296,6 +304,7 @@ export const createPathOpsSlice = (
 
     pasteNodeAtPath: (targetNodePath, node) =>
         set((state) => {
+            if (commitSceneMutation({ index: getNodeIndex(targetNodePath) + 1, kind: 'insert', node, parentPath: getParentArrayPath(targetNodePath) })) return {};
             const parentArrayPath = getParentArrayPath(targetNodePath);
             const index = getNodeIndex(targetNodePath);
             const parentArray = getAtPath<EditorNode[]>(state.rootScript, parentArrayPath);
@@ -320,6 +329,7 @@ export const createPathOpsSlice = (
 
     updateNodeAtPath: (path, patch) =>
         set((state) => {
+            if (commitSceneMutation({ kind: 'patch', patch, path })) return {};
             const current = getAtPath<EditorNode>(state.rootScript, path);
             if (!current || typeof current !== 'object') return {};
             const updated = { ...current, ...patch };

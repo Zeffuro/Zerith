@@ -6,7 +6,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { usePlaytestStore } from '../../store/usePlaytestStore';
 import { startPlaytest } from '../playtests/playtestRuntime';
 
-vi.mock('@zeffuro/zerith-core', () => ({ deepClone: structuredClone, WEATHER_PRESET_DEFAULTS: {} }));
+vi.mock('@zeffuro/zerith-core', () => ({ captureNativeExecutionRunIdentity: () => {}, deepClone: structuredClone, WEATHER_PRESET_DEFAULTS: {} }));
 
 const scenario = { choices: [], expectedState: {}, id: 'evening', index: 1, inventory: ['ticket'], name: 'Evening shift', scene: 'station', state: { trust: 1 } };
 
@@ -40,7 +40,7 @@ describe('playtest launch', () => {
         const { calls, engine, loaded } = fixture();
         const pending = startPlaytest(engine as unknown as Engine, scenario, {}, () => true);
         expect(engine.stateManager.replaceState).toHaveBeenCalledWith({ trust: 1 });
-        expect(engine.scenes.jumpToScene).toHaveBeenCalledWith('station', 1);
+        expect(engine.scenes.jumpToScene).toHaveBeenCalledWith('station', 1, expect.any(Function));
         expect(engine.start).not.toHaveBeenCalled();
         loaded(); await pending;
         expect(calls).toEqual(['stop', 'clear', 'scenes', 'state', 'inventory', 'scene', 'start']);

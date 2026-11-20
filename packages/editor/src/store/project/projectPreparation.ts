@@ -6,11 +6,14 @@ import type {
     LocaleBundle,
 } from '@zeffuro/zerith-core';
 
-import { parseLocaleBundle, parseSceneFile, validateScript } from '@zeffuro/zerith-core/schemas';
+import { LocalizationConfigSchema, parseLocaleBundle, parseSceneFile, validateScript } from '@zeffuro/zerith-core/schemas';
 
+import type { SceneDocumentRecord } from '../../services/sceneDocuments/types';
 import type { ProjectManifestData } from './types';
 
 import { type FsDirectoryEntry, fsReadDirectory, fsReadTextFile } from '../../services/fs';
+import { setOwnLocalizationValue } from '../../services/localizationRecords';
+import { compileSceneDocument, isWriterScenePath, sceneDocumentKey } from '../../services/sceneDocuments/reader';
 import { isRecord } from '../../utils/typeGuards';
 
 export type PreparedProject = {
@@ -26,6 +29,7 @@ type LocaleResolution = {
 };
 
 type SceneResolution = {
+    sceneDocuments: Record<string, SceneDocumentRecord>;
     sceneNamespaces: Record<string, string | undefined>;
     scenePaths: Record<string, string | undefined>;
     scenes: Record<string, Command[]>;
@@ -38,11 +42,15 @@ export async function loadProjectManifest(projectPath: string): Promise<ProjectM
         throw new TypeError('Manifest root must be an object');
     }
 
-    const manifest = parsedManifest as GameManifest;
+    const authoredManifest = parsedManifest as GameManifest;
+    const localization = LocalizationConfigSchema.safeParse(authoredManifest.localization ?? {});
+    const manifest = localization.success && authoredManifest.localization !== undefined
+        ? { ...authoredManifest, localization: localization.data } : authoredManifest;
+    if (!localization.success) console.warn('Ignoring invalid localization configuration:', localization.error.issues[0]?.message);
 
     const [characters, items, macros, sceneResolution, localeResolution] = await Promise.all([
         manifest.characters
-            ? resolveManifestRecordFromDisk<CharacterDefinition>(manifest.characters, projectPath, 'Characters')
+            ? resolveManifestValueFromDisk<unknown>(manifest.characters, projectPath).then(parseProjectCharacters)
             : Promise.resolve<Record<string, CharacterDefinition>>({}),
         manifest.items
             ? resolveManifestRecordFromDisk<ItemManifestEntry>(manifest.items, projectPath, 'Items')
@@ -52,11 +60,26 @@ export async function loadProjectManifest(projectPath: string): Promise<ProjectM
             : Promise.resolve<Record<string, Command[]>>({}),
         manifest.scenes && isRecord(manifest.scenes)
             ? resolveScenesDisk(manifest.scenes, projectPath)
-            : Promise.resolve<SceneResolution>({ sceneNamespaces: {}, scenePaths: {}, scenes: {} }),
-        resolveLocalesDisk(manifest.localization?.locales ?? {}, projectPath),
+            : Promise.resolve<SceneResolution>({ sceneDocuments: {}, sceneNamespaces: {}, scenePaths: {}, scenes: {} }),
+        resolveLocalesDisk(localization.success ? localization.data.locales ?? {} : {}, projectPath),
     ]);
 
     return { characters, items, localePaths: localeResolution.localePaths, locales: localeResolution.locales, macros, manifest, ...sceneResolution };
+}
+
+export function parseProjectCharacters(candidate: unknown): Record<string, CharacterDefinition> {
+    if (!isRecord(candidate)) throw new TypeError('Characters must contain a JSON object.');
+    return candidate as Record<string, CharacterDefinition>;
+}
+
+export function parseProjectMacros(candidate: unknown): Record<string, Command[]> {
+    if (!isRecord(candidate)) throw new TypeError('Macros must be an object of command arrays.');
+    return Object.fromEntries(Object.entries(candidate)
+        .filter(([name]) => !name.startsWith('$'))
+        .map(([name, commands]) => {
+            if (!Array.isArray(commands)) throw new TypeError(`Macro '${name}' must be a command array.`);
+            return [name, validateScript(commands)];
+        }));
 }
 
 export async function prepareProjectOpen(manifestPath: string): Promise<PreparedProject> {
@@ -76,6 +99,14 @@ export function projectRootFromManifestPath(manifestPath: string): string {
     if (lastSlash === -1) return '';
     if (lastSlash === 0 || /^[a-z]:$/iu.test(normalized.slice(0, lastSlash))) return normalized.slice(0, lastSlash + 1);
     return normalized.slice(0, lastSlash);
+}
+
+export function resolveDeclaredCharactersPath(projectPath: string | undefined, manifest: GameManifest | undefined): string | undefined {
+    if (projectPath && typeof manifest?.characters === 'string') return resolveProjectFilePath(projectPath, manifest.characters);
+}
+
+export function resolveDeclaredMacrosPath(projectPath: string | undefined, manifest: GameManifest | undefined): string | undefined {
+    if (projectPath && typeof manifest?.macros === 'string') return resolveProjectFilePath(projectPath, manifest.macros);
 }
 
 export function resolveProjectFilePath(projectPath: string, assetPath: string): string {
@@ -104,7 +135,7 @@ async function resolveLocalesDisk(
         const localePath = typeof value === 'string'
             ? resolveProjectFilePath(projectPath, value)
             : undefined;
-        localePaths[locale] = localePath;
+        setOwnLocalizationValue(localePaths, locale, localePath);
 
         try {
             const candidate = typeof value === 'string'
@@ -112,7 +143,7 @@ async function resolveLocalesDisk(
                 : value;
             const parsed = parseLocaleBundle(candidate);
             if (parsed.success) {
-                locales[locale] = parsed.data;
+                setOwnLocalizationValue(locales, locale, parsed.data);
                 return;
             }
             console.warn(`Ignoring invalid locale bundle '${locale}': ${parsed.error}`);
@@ -125,14 +156,7 @@ async function resolveLocalesDisk(
 }
 
 async function resolveMacrosDisk(value: unknown, projectPath: string): Promise<Record<string, Command[]>> {
-    const candidate = await resolveManifestValueFromDisk<unknown>(value, projectPath);
-    if (!isRecord(candidate)) throw new TypeError('Macros must be an object of command arrays.');
-    return Object.fromEntries(Object.entries(candidate)
-        .filter(([name]) => !name.startsWith('$'))
-        .map(([name, commands]) => {
-            if (!Array.isArray(commands)) throw new TypeError(`Macro '${name}' must be a command array.`);
-            return [name, validateScript(commands)];
-        }));
+    return parseProjectMacros(await resolveManifestValueFromDisk<unknown>(value, projectPath));
 }
 
 async function resolveManifestRecordFromDisk<T>(value: unknown, projectPath: string, label: string): Promise<Record<string, T>> {
@@ -156,6 +180,7 @@ async function resolveScenesDisk(
     projectPath: string
 ): Promise<SceneResolution> {
     const resolvedScenes: Record<string, Command[]> = {};
+    const sceneDocuments: Record<string, SceneDocumentRecord> = {};
     const sceneNamespaces: Record<string, string | undefined> = {};
     const scenePaths: Record<string, string | undefined> = {};
 
@@ -163,27 +188,37 @@ async function resolveScenesDisk(
         Object.entries(scenes).map(async ([name, value]) => {
             if (typeof value !== 'string' && !Array.isArray(value)) {
                 const parsed = parseSceneFile(value, { sceneName: name });
-                resolvedScenes[name] = parsed.commands;
-                sceneNamespaces[name] = typeof parsed.metadata.localeNamespace === 'string'
+                setOwnLocalizationValue(resolvedScenes, name, parsed.commands);
+                setOwnLocalizationValue(sceneNamespaces, name, typeof parsed.metadata.localeNamespace === 'string'
                     ? parsed.metadata.localeNamespace
-                    : undefined;
-                scenePaths[name] = undefined;
+                    : undefined);
+                setOwnLocalizationValue(scenePaths, name, undefined);
                 return;
             }
             const scenePath = typeof value === 'string'
                 ? resolveProjectFilePath(projectPath, value)
                 : undefined;
+            if (scenePath && isWriterScenePath(scenePath)) {
+                const record = compileSceneDocument(scenePath, await fsReadTextFile(scenePath));
+                sceneDocuments[sceneDocumentKey(scenePath)] = record;
+                setOwnLocalizationValue(scenePaths, name, scenePath);
+                if (record.result.success) {
+                    setOwnLocalizationValue(resolvedScenes, name, record.result.scene.commands);
+                    setOwnLocalizationValue(sceneNamespaces, name, record.result.scene.localeNamespace);
+                }
+                return;
+            }
             const sceneFile = typeof value === 'string'
                 ? await resolveManifestValueFromDisk<unknown>(value, projectPath)
                 : value;
             const parsed = parseSceneFile(sceneFile, { sceneName: name });
-            resolvedScenes[name] = parsed.commands;
-            sceneNamespaces[name] = typeof parsed.metadata.localeNamespace === 'string'
+            setOwnLocalizationValue(resolvedScenes, name, parsed.commands);
+            setOwnLocalizationValue(sceneNamespaces, name, typeof parsed.metadata.localeNamespace === 'string'
                 ? parsed.metadata.localeNamespace
-                : undefined;
-            scenePaths[name] = scenePath;
+                : undefined);
+            setOwnLocalizationValue(scenePaths, name, scenePath);
         })
     );
 
-    return { sceneNamespaces, scenePaths, scenes: resolvedScenes };
+    return { sceneDocuments, sceneNamespaces, scenePaths, scenes: resolvedScenes };
 }

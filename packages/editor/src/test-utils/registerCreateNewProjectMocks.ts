@@ -5,6 +5,7 @@ const createNewProjectMocks = vi.hoisted(() => ({
     fsJoin: vi.fn((...parts: string[]) => Promise.resolve(parts.join('/'))),
     fsMkdir: vi.fn(() => Promise.resolve()),
     fsReserveProjectDestination: vi.fn((path: string) => Promise.resolve(path)),
+    fsWriteBinaryFileExclusive: vi.fn<(path: string, bytes: Uint8Array, isCurrent: () => boolean) => Promise<void>>(() => Promise.resolve()),
     fsWriteTextFile: vi.fn(() => Promise.resolve()),
 }));
 
@@ -17,6 +18,7 @@ export function resetCreateNewProjectMocks(): void {
     createNewProjectMocks.fsFinishProjectDestination.mockReset().mockResolvedValue();
     createNewProjectMocks.fsJoin.mockClear();
     createNewProjectMocks.fsMkdir.mockClear();
+    createNewProjectMocks.fsWriteBinaryFileExclusive.mockClear();
     createNewProjectMocks.fsWriteTextFile.mockClear();
 
     createNewProjectMocks.fsJoin.mockImplementation((...parts: string[]) => Promise.resolve(parts.join('/')));
@@ -27,6 +29,7 @@ vi.mock('../services/fs', () => ({
     fsJoin: createNewProjectMocks.fsJoin,
     fsMkdir: createNewProjectMocks.fsMkdir,
     fsReserveProjectDestination: createNewProjectMocks.fsReserveProjectDestination,
+    fsWriteBinaryFileExclusive: createNewProjectMocks.fsWriteBinaryFileExclusive,
     fsWriteTextFile: createNewProjectMocks.fsWriteTextFile,
 }));
 

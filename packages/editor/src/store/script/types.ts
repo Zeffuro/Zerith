@@ -25,6 +25,7 @@ export interface ScriptState {
 
     getActiveScript: () => EditorNode[];
     getNodeAtPath: (path: ScriptPath) => EditorNode | EditorNode[] | undefined;
+    loadProjection: (script: EditorNode[], options?: { preserveSelection?: boolean }) => void;
 
     moveNode: (index: number, direction: 'down' | 'up') => void;
     moveNodeByPath: (sourceNodePath: ScriptPath, targetArrayPath: ScriptPath, targetIndex: number) => void;

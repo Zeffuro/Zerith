@@ -24,6 +24,7 @@ export function normalizeDialogueVoiceAttachment(value: unknown): DialogueVoiceA
     return {
         assetUrl,
         ...(cue ? { cue } : {}),
+        ...(value.onAdvance === 'continue' || value.onAdvance === 'stop' ? { onAdvance: value.onAdvance } : {}),
         ...(volume === undefined ? {} : { volume }),
     };
 }
@@ -32,6 +33,10 @@ export function toDialogueVoiceAssetReference(value: unknown): string | undefine
     const attachment = normalizeDialogueVoiceAttachment(value);
     if (!attachment) return undefined;
     return attachment.cue ? `${attachment.assetUrl}:${attachment.cue}` : attachment.assetUrl;
+}
+
+export function voiceCueSourcePath(sheet: string, source: string): string {
+    return source.startsWith('/') || /^[a-z][a-z+.-]*:\/\//iu.test(source) ? source : `${sheet.slice(0, sheet.lastIndexOf('/') + 1)}${source}`;
 }
 
 function isRecord(value: unknown): value is VoiceRecord {

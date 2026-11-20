@@ -15,6 +15,7 @@
   "files": [
     "dist",
     "LICENSE",
+    "COMMANDS.md",
     "README.md"
   ],
   "publishConfig": {
@@ -34,6 +35,10 @@
       "types": "./dist/schemas/index.d.ts",
       "import": "./dist/schemas/index.js"
     },
+    "./source": {
+      "types": "./dist/source/index.d.ts",
+      "import": "./dist/source/index.js"
+    },
     "./types": {
       "types": "./dist/types/index.d.ts",
       "import": "./dist/types/index.js"
@@ -41,6 +46,10 @@
     "./utils/Backlog": {
       "types": "./dist/utils/Backlog.d.ts",
       "import": "./dist/utils/Backlog.js"
+    },
+    "./utils/ContentCompiler": {
+      "types": "./dist/utils/ContentCompiler.d.ts",
+      "import": "./dist/utils/ContentCompiler.js"
     },
     "./utils/Localization": {
       "types": "./dist/utils/Localization.d.ts",
@@ -56,13 +65,13 @@
     "build": "vite build && tsc -p tsconfig.build.json && node ../../scripts/fix-package-declarations.mjs dist"
   },
   "dependencies": {
-    "@pixi/sound": "^6.0.1",
-    "gsap": "^3.15.0",
-    "pixi.js": "^8.22.0",
+    "@pixi/sound": "^6.0.2",
+    "gsap": "^3.15.1",
+    "pixi.js": "^8.23.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "typescript": "^6.0.3",
-    "vite": "^8.3.5"
+    "vite": "^8.3.8"
   }
 }

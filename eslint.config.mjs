@@ -18,7 +18,7 @@ export default [
     ...tseslint.configs.recommended,
     ...tseslint.configs.recommendedTypeChecked,
 
-    unicorn.configs?.["flat/recommended"] ?? {},
+    unicorn.configs.recommended,
     perfectionist.configs?.["recommended-alphabetical"] ?? {},
 
     {
@@ -75,18 +75,18 @@ export default [
                 "error",
                 {
                     default: "disallow",
-                    rules: [
+                    policies: [
                         {
-                            from: { type: "editor" },
-                            allow: { to: { type: "core" } }
+                            from: { element: { type: "editor" } },
+                            allow: { to: { element: { type: "core" } } }
                         },
                         {
-                            from: { type: "player" },
-                            allow: { to: { type: "core" } }
+                            from: { element: { type: "player" } },
+                            allow: { to: { element: { type: "core" } } }
                         },
                         {
-                            from: { type: "core" },
-                            disallow: { to: { type: ["editor", "player"] } }
+                            from: { element: { type: "core" } },
+                            disallow: { to: { element: { type: ["editor", "player"] } } }
                         }
                     ]
                 }

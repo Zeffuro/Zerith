@@ -20,6 +20,7 @@ type HandleJsonRouteOptions = {
     fullPath: string;
     isMacrosObject: (value: unknown) => boolean;
     jsonSelectionPath?: ScriptPath;
+    owns?: () => boolean;
     route: JsonRoute;
     savedTextContent?: string;
 };
@@ -32,9 +33,11 @@ export function handleJsonRoute(options: HandleJsonRouteOptions): void {
         fullPath,
         isMacrosObject,
         jsonSelectionPath,
+        owns,
         route,
         savedTextContent,
     } = options;
+    if (owns && !owns()) return;
 
     if (route.kind === 'resource') {
         const preferredView = getPreferredViewForJsonResource(route.resourceKind, forceView);
@@ -43,6 +46,7 @@ export function handleJsonRoute(options: HandleJsonRouteOptions): void {
         if (forceView) {
             executeWorkbenchOpenAction({ action: viewAction, view: forceView });
         }
+        if (owns && !owns()) return;
 
         executeWorkbenchOpenAction({ action: 'openTab', tab: {
             id: makeTabId(route.resourceKind, fullPath),
@@ -65,8 +69,10 @@ export function handleJsonRoute(options: HandleJsonRouteOptions): void {
         if (!looksLikeSceneFile(data)) {
             throw new TypeError('Scene scripts must be JSON arrays or scene objects with a commands array.');
         }
-        applyScriptFile(fullPath, data);
-        openScriptTab(fullPath, forceView, jsonSelectionPath, savedTextContent ?? contents);
+        if (owns) applyScriptFile(fullPath, data, owns);
+        else applyScriptFile(fullPath, data);
+        if (owns && !owns()) return;
+        openScriptTab(fullPath, forceView, jsonSelectionPath, savedTextContent ?? contents, owns);
         return;
     }
 
@@ -75,8 +81,10 @@ export function handleJsonRoute(options: HandleJsonRouteOptions): void {
         if (!isMacrosObject(data) && !emptyMacros) {
             throw new TypeError('Macros file must be a JSON object of command arrays.');
         }
-        applyMacrosFile(fullPath, data as Record<string, unknown>);
-        openMacrosTab(fullPath, forceView, jsonSelectionPath, savedTextContent ?? contents);
+        if (owns) applyMacrosFile(fullPath, data as Record<string, unknown>, owns);
+        else applyMacrosFile(fullPath, data as Record<string, unknown>);
+        if (owns && !owns()) return;
+        openMacrosTab(fullPath, forceView, jsonSelectionPath, savedTextContent ?? contents, owns);
         return;
     }
 
@@ -84,6 +92,7 @@ export function handleJsonRoute(options: HandleJsonRouteOptions): void {
     if (route.tabKind === 'manifest' && forceView) {
         executeWorkbenchOpenAction({ action: 'setManifestView', view: forceView });
     }
+    if (owns && !owns()) return;
     executeWorkbenchOpenAction({ action: 'openTab', tab: {
         id: makeTabId(route.tabKind, fullPath),
         jsonSelectionPath,

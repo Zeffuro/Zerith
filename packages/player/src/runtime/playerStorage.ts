@@ -1,6 +1,6 @@
 import type { EngineConfig, GameManifest } from '@zeffuro/zerith-core';
 
-export function createPlayerStorage(manifest: GameManifest, configured?: EngineConfig['storage']): EngineConfig['storage'] {
+export function createPlayerStorage(manifest: GameManifest, configured?: EngineConfig['storage']): NonNullable<EngineConfig['storage']> {
     if (configured) return configured;
     const seed = manifest.id?.trim() || manifest.title?.trim() || 'Game';
     const prefix = `zerith:web:${encodeURIComponent(seed)}:`;

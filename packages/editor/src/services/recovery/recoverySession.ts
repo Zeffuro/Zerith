@@ -1,3 +1,6 @@
+import { SchemaRegistry } from '@zeffuro/zerith-core/schemas';
+
+import type { SceneDocumentRecord } from '../sceneDocuments/types';
 import type { RecoveryOffer } from './recoveryState';
 
 import { beginProjectOpenRequest, executeOpenProjectInCurrentWindow } from '../../store/actions/projectOpenActions';
@@ -8,6 +11,9 @@ import { makeTabId, useWorkbenchStore } from '../../store/useWorkbenchStore';
 import { fsReadTextFile } from '../fs';
 import { browserFsAdapter } from '../fs/browserFsAdapter';
 import { isTauriRuntime } from '../runtime/runtimeEnvironment';
+import { publishSceneDocument } from '../sceneDocuments/authority';
+import { invalidateSceneDocumentLifetime, sceneDocumentEpoch } from '../sceneDocuments/compilation';
+import { compileSceneDocument, isWriterScenePath, sceneDocumentKey } from '../sceneDocuments/reader';
 import { type DraftStorage, isRecoveryPath, readDrafts, recoveryIdentity, replaceDraft } from './draftStorage';
 import { useRecoveryStore } from './recoveryState';
 
@@ -55,15 +61,52 @@ export function restoreRecoveryDraft(offer: RecoveryOffer): boolean {
     }
     suppressCapture = true;
     try {
+        const session = sessionSequence;
+        const ownsProject = () => sessionSequence === session && useProjectStore.getState().projectGeneration === offer.generation
+            && useProjectStore.getState().projectPath === offer.projectPath && useRecoveryStore.getState().offer === offer;
         adoptDraft?.(offer.draftId);
         state.clearActiveFile();
+        if (!ownsProject()) return false;
+        const restored = new Map<string, { owns: () => boolean; record: SceneDocumentRecord }>();
         for (const file of offer.files) {
+            if (!ownsProject()) return false;
+            if (isWriterScenePath(file.path)) invalidateSceneDocumentLifetime(file.path);
+            if (!ownsProject()) return false;
             for (const tab of tabs.filter(tab => tab.path === file.path)) useWorkbenchStore.getState().closeTab(tab.id);
-            const kind = file.kind === 'script' || file.kind === 'macros' ? 'json' : file.kind;
+            const kind = isWriterScenePath(file.path) ? 'script' : (file.kind === 'script' || file.kind === 'macros' ? 'json' : file.kind);
             const id = makeTabId(kind, file.path);
+            const epoch = sceneDocumentEpoch(file.path);
             useWorkbenchStore.getState().openOrFocusTab({ id, kind, path: file.path, savedTextContent: file.savedText, textContent: file.text, title: file.title });
+            if (!ownsProject() || sceneDocumentEpoch(file.path) !== epoch || useWorkbenchStore.getState().activeTabId !== id) return false;
             useWorkbenchStore.getState().updateTabContent(id, file.text);
+            if (!ownsProject()) return false;
+            if (isWriterScenePath(file.path)) {
+                const tab = useWorkbenchStore.getState().tabs.find(entry => entry.id === id);
+                const baseline = useProjectStore.getState().sceneDocuments[sceneDocumentKey(file.path)];
+                const activeFile = useProjectStore.getState().activeFile;
+                const ownsTab = () => ownsProject() && sceneDocumentEpoch(file.path) === epoch
+                    && useWorkbenchStore.getState().activeTabId === id && useWorkbenchStore.getState().tabs.find(entry => entry.id === id) === tab
+                    && tab?.path === file.path && tab.textContent === file.text;
+                if (!ownsTab()) return false;
+                const record = compileSceneDocument(file.path, file.text, 0, epoch);
+                if (!ownsTab() || useProjectStore.getState().activeFile !== activeFile
+                    || useProjectStore.getState().sceneDocuments[sceneDocumentKey(file.path)] !== baseline || record.schemaRevision !== SchemaRegistry.revision) return false;
+                const owns = () => ownsTab() && [activeFile, file.path].includes(useProjectStore.getState().activeFile)
+                    && [baseline, record].includes(useProjectStore.getState().sceneDocuments[sceneDocumentKey(file.path)])
+                    && record.schemaRevision === SchemaRegistry.revision;
+                restored.set(file.path, { owns, record });
+                publishSceneDocument(record, false, owns);
+                if (!owns() || useProjectStore.getState().sceneDocuments[sceneDocumentKey(file.path)] !== record) return false;
+            }
         }
+        const active = useWorkbenchStore.getState().activeTab();
+        const activeDocument = active && restored.get(active.path);
+        if (activeDocument) {
+            if (!activeDocument.owns()) return false;
+            publishSceneDocument(activeDocument.record, true, activeDocument.owns);
+            if (!activeDocument.owns()) return false;
+        }
+        if (!ownsProject()) return false;
         useRecoveryStore.setState({ offer: undefined });
         useEditorStore.getState().announceOperationStatus('Recovered edits are open and unsaved. Review them, then save when ready.', 'success');
         return true;
@@ -160,3 +203,4 @@ function report(error: unknown): void {
     useRecoveryStore.setState({ error: message });
     useEditorStore.getState().announceOperationStatus(`Unsaved work recovery: ${message}`, 'warning');
 }
+

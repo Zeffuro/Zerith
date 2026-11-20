@@ -7,22 +7,39 @@ type GsapTween = gsap.core.Tween;
 
 export class AnimationManager implements IAnimationManager {
     private readonly timelines: Set<GsapTimeline> = new Set();
-    private readonly tweens: Set<GsapTween> = new Set();
+    private readonly tweens = new Map<GsapTween, () => void>();
 
     public clear(): void {
-        for (const timeline of this.timelines) {
-            timeline.kill();
-        }
+        const timelines = [...this.timelines];
+        const tweens = [...this.tweens];
         this.timelines.clear();
-
-        for (const tween of this.tweens) {
-            tween.kill();
-        }
         this.tweens.clear();
+        const errors: unknown[] = [];
+        for (const timeline of timelines) {
+            try { timeline.kill(); } catch (error) { errors.push(error); }
+        }
+        for (const [tween, settle] of tweens) {
+            try { tween.kill(); } catch (error) { errors.push(error); }
+            finally { settle(); }
+        }
+        if (errors.length > 0) throw new AggregateError(errors, 'Animation cleanup failed.');
     }
 
     public destroy() {
         this.clear();
+    }
+
+    public hasPendingFiniteEffects(): boolean {
+        let pending = false;
+        for (const timeline of this.timelines) {
+            if (!timeline.parent || timeline.totalProgress() === 1) this.timelines.delete(timeline);
+            else if (timeline.repeat() !== -1 && (timeline.duration() > 0 || timeline.getChildren(false, true, true).length > 0)) pending = true;
+        }
+        for (const [tween, settle] of this.tweens) {
+            if (!tween.parent || tween.totalProgress() === 1) settle();
+            else if (tween.repeat() !== -1) pending = true;
+        }
+        return pending;
     }
 
     public killTweensOf(target: unknown): void {
@@ -54,26 +71,25 @@ export class AnimationManager implements IAnimationManager {
             const originalInterrupt = inputVariables.onInterrupt as (() => void) | undefined;
 
             let settled = false;
-            const tween = gsap.to(target as gsap.TweenTarget, {
-                ...inputVariables,
-                onComplete: () => {
-                    originalComplete?.();
-                    settle();
-                },
-                onInterrupt: () => {
-                    originalInterrupt?.();
-                    settle();
-                },
-            });
-
+            const current: { tween?: GsapTween } = {};
             const settle = () => {
                 if (settled) return;
                 settled = true;
-                this.tweens.delete(tween);
+                if (current.tween) this.tweens.delete(current.tween);
                 resolve();
             };
+            const tween = gsap.to(target as gsap.TweenTarget, {
+                ...inputVariables,
+                onComplete: () => {
+                    try { originalComplete?.(); } finally { settle(); }
+                },
+                onInterrupt: () => {
+                    try { originalInterrupt?.(); } finally { settle(); }
+                },
+            });
 
-            this.tweens.add(tween);
+            current.tween = tween;
+            if (!settled) this.tweens.set(tween, settle);
         });
     }
 }

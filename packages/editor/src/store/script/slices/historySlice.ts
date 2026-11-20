@@ -1,6 +1,7 @@
 import type { ScriptSlice } from '../types';
 
 import { MAX_HISTORY } from '../constants';
+import { sceneDocumentHistoryAvailable, travelSceneDocumentHistory } from '../sourceBridge';
 
 type HistorySlice = Pick<
     import('../types').ScriptState,
@@ -8,13 +9,14 @@ type HistorySlice = Pick<
 >;
 
 export const createHistorySlice: ScriptSlice<HistorySlice> = (set, get) => ({
-    canRedo: () => get().future.length > 0,
-    canUndo: () => get().past.length > 0,
+    canRedo: () => sceneDocumentHistoryAvailable('redo') ?? get().future.length > 0,
+    canUndo: () => sceneDocumentHistoryAvailable('undo') ?? get().past.length > 0,
 
     future: [],
     past: [],
 
-    redo: () =>
+    redo: () => {
+        if (travelSceneDocumentHistory('redo')) return;
         set((state) => {
             if (state.future.length === 0) return {};
             const next = state.future[0];
@@ -26,9 +28,11 @@ export const createHistorySlice: ScriptSlice<HistorySlice> = (set, get) => ({
                 selectedNodeIndex: undefined,
                 selectedNodePath: undefined,
             };
-        }),
+        });
+    },
 
-    undo: () =>
+    undo: () => {
+        if (travelSceneDocumentHistory('undo')) return;
         set((state) => {
             if (state.past.length === 0) return {};
             const previous = state.past.at(-1);
@@ -40,5 +44,6 @@ export const createHistorySlice: ScriptSlice<HistorySlice> = (set, get) => ({
                 selectedNodeIndex: undefined,
                 selectedNodePath: undefined,
             };
-        }),
+        });
+    },
 });

@@ -5,12 +5,14 @@ import { useProjectStore } from '../../store/storeBootstrap';
 import { editorTheme as t } from '../../theme/editorTheme';
 import { toRecordOrUndefined } from '../../utils/typeGuards';
 import { FieldError } from './FieldError';
+import { AlternativeDescriptionField } from './fields/AlternativeDescriptionField';
 
 type SpriteCommandField = Extract<keyof SpriteCommand, string>;
 
 export function SpriteInspector({ index, node }: { index?: null | number; node: SpriteCommand, }) {
     const { characters } = useProjectStore();
-    const { getFieldErrors, getFieldInputStyle, handleChange, labelStyle } = useInspectorFieldEditor(index);
+    const editor = useInspectorFieldEditor(index);
+    const { getFieldErrors, getFieldInputStyle, handleChange, labelStyle } = editor;
 
     const characterData = node.id ? toRecordOrUndefined(characters[node.id]) : undefined;
     const poses = toRecordOrUndefined(characterData?.poses);
@@ -46,6 +48,8 @@ export function SpriteInspector({ index, node }: { index?: null | number; node: 
                     {Object.keys(characters).map((key) => <option key={key} value={key} />)}
                 </datalist>
             </div>
+
+            <AlternativeDescriptionField editor={editor} value={node.altText} />
 
             {characterData ? (
                 <>

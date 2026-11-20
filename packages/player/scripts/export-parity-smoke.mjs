@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
 import { compileGameContent, writeCompiledContentManifest } from './content-compiler.mjs';
+import { assertExportPaths } from './export-paths.mjs';
 
 const COMPILED_CONTENT_PATH = 'zerith.content.json';
 
@@ -267,6 +268,7 @@ async function run() {
     const cachePolicy = args.cachePolicy ?? 'hashed';
 
     assertGamePath(gamePath);
+    assertExportPaths(gamePath, outputPath);
 
     process.env.ZERITH_GAME_DIR = gamePath;
     process.env.ZERITH_OUT_DIR = outputPath;

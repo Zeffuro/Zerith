@@ -7,6 +7,7 @@ import {
 
 import { isRecord } from '../utils/typeGuards';
 import { fsReadTextFile, fsWriteTextFile } from './fs';
+import { isWriterScenePath } from './sceneDocuments/reader';
 
 export type ApplyContentMigrationPreviewDependencies = {
     readTextFile: (path: string) => Promise<string>;
@@ -247,6 +248,7 @@ async function previewSceneMigrations(
     for (const [sceneName, sceneSource] of Object.entries(scenes)) {
         if (typeof sceneSource === 'string') {
             const path = resolveProjectPath(projectPath, sceneSource);
+            if (isWriterScenePath(path)) continue;
             const before = await dependencies.readTextFile(path);
             const scene = JSON.parse(before) as unknown;
             const migrated = migrateSceneFileToCurrent(scene, { sceneId: sceneName });

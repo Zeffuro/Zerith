@@ -6,6 +6,8 @@ import type { GameManifest } from '../../types/GameManifest';
 import type { Logger } from '../../utils/Logger';
 import type { SpriteCommand } from './types';
 
+import { loadTextureAsset } from '../../runtime/textureAssets';
+
 interface ResolvedAnimation {
     loop: boolean;
     speed: number;
@@ -36,20 +38,22 @@ export class SpriteTextureResolver {
             return undefined;
         }
 
-        return characters[spriteId]
-            || Object.entries(characters).find(([key]) => key.toLowerCase() === spriteId.toLowerCase())?.[1]
-            || undefined;
+        const key = Object.hasOwn(characters, spriteId)
+            ? spriteId
+            : Object.keys(characters).find(key => key.toLowerCase() === spriteId.toLowerCase());
+        return key === undefined ? undefined : characters[key];
     }
 
     public async resolveAnimation(characterId: string, animationName: string): Promise<ResolvedAnimation | undefined> {
         const character = this.findCharacter(characterId);
-        if (!character?.animations?.[animationName]) {
+        const animations = character?.animations;
+        const animation = animations && Object.hasOwn(animations, animationName) ? animations[animationName] : undefined;
+        if (!animation) {
             this.logger.warn(`Animation '${animationName}' not found for character '${characterId}'`);
             return undefined;
         }
 
-        const animation = character.animations[animationName];
-        const sheetConfig = character.spritesheet;
+        const sheetConfig = character?.spritesheet;
 
         if (sheetConfig?.atlasUrl && !this.spritesheets.has(sheetConfig.atlasUrl)) {
             await this.spritesheets.load(sheetConfig);
@@ -59,7 +63,7 @@ export class SpriteTextureResolver {
         for (const frameName of animation.frames) {
             const texture = sheetConfig?.atlasUrl
                 ? this.spritesheets.getFrame(sheetConfig.atlasUrl, frameName)
-                : await this.assets.load<Texture>(frameName);
+                : await loadTextureAsset<Texture>(this.assets, frameName);
 
             if (!texture) {
                 this.logger.warn(`Animation frame '${frameName}' not found`);
@@ -84,7 +88,8 @@ export class SpriteTextureResolver {
                 return undefined;
             }
 
-            const frameName = character.poses?.[command.pose];
+            const poses = character.poses;
+            const frameName = poses && Object.hasOwn(poses, command.pose) ? poses[command.pose] : undefined;
             if (!frameName) {
                 this.logger.warn(`Pose '${command.pose}' not found for character '${command.id}'`);
                 return undefined;
@@ -93,7 +98,7 @@ export class SpriteTextureResolver {
             if (character.spritesheet?.atlasUrl) {
                 return await this.getSheetFrame(character.spritesheet, frameName);
             }
-            return await this.assets.load<Texture>(frameName);
+            return await loadTextureAsset<Texture>(this.assets, frameName);
         }
 
         if (!command.assetUrl) {
@@ -111,7 +116,7 @@ export class SpriteTextureResolver {
             return undefined;
         }
 
-        return await this.assets.load<Texture>(command.assetUrl);
+        return await loadTextureAsset<Texture>(this.assets, command.assetUrl);
     }
 
     private async getSheetFrame(

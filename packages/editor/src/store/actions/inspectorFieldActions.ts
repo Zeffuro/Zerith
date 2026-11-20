@@ -1,5 +1,6 @@
 import type { Command } from '@zeffuro/zerith-core';
 
+import { commitSceneMutation } from '../../services/sceneDocuments/mutations';
 import { getAtPath, setAtPath } from '../../utils/scriptPathUtilities';
 import { useProjectStore, useScriptStore } from '../storeBootstrap';
 
@@ -46,6 +47,7 @@ export function executeInspectorFieldPatchAction(options: ExecuteInspectorFieldP
     }
 
     if (index !== null && index !== undefined) {
+        if (commitSceneMutation({ kind: 'patch', patch, path: [...scriptState.scopePath, index] })) return;
         const script = scriptState.getActiveScript();
         const newScript = script.map((n, index_) => (index_ === index ? { ...n, ...patch } : n));
         scriptState.updateActiveScript(newScript);

@@ -1,0 +1,7 @@
+Font Awesome Free 7.3.1 — bars, gear, arrow-left (solid SVG icons)
+Copyright 2026 Fonticons, Inc. / Font Awesome (@fontawesome)
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+https://github.com/FortAwesome/Font-Awesome/tree/7.3.1/svgs/solid
+
+The SVG files are reproduced unchanged. Player tints the icons at display time.

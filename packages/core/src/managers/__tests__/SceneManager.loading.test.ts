@@ -52,21 +52,26 @@ describe('scene preload ownership', () => {
         const context = scenes();
         const pending = context.manager.jumpToScene('intro');
         const clearLayers = vi.fn(() => { expect(context.emit).toHaveBeenLastCalledWith('scene:loaded', 'intro'); });
+        const stopHistoryVoice = vi.fn();
         Engine.prototype.clear.call({
             animations: { clear: vi.fn() },
             audio: { stopAll: vi.fn() },
             display: { clearLayers },
+            events: { emit: context.emit },
             flow: { reset: vi.fn(), resetHandlers: vi.fn() },
             history: { clear: vi.fn() },
             items: { clear: vi.fn() },
             scenes: context.manager,
             stateManager: { clear: vi.fn() },
+            stopHistoryVoice,
         } as unknown as Engine);
+        expect(context.emit).toHaveBeenLastCalledWith('presentation:cleared');
         context.manager.addScene('preview', []);
         const eventsBefore = context.emit.mock.calls.length;
         context.first.resolve();
         await pending;
         expect(clearLayers).toHaveBeenCalledOnce();
+        expect(stopHistoryVoice).toHaveBeenCalledBefore(clearLayers);
         expect(context.manager.currentSceneName).toBe('');
         expect(context.manager.script).toEqual([]);
         expect(context.emit.mock.calls).toHaveLength(eventsBefore);

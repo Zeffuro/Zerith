@@ -21,6 +21,7 @@ export function moveFocus(root: HTMLElement, direction: -1 | 1): void {
     const nodes = focusable(root);
     if (nodes.length === 0) return;
     const current = nodes.indexOf(document.activeElement as HTMLElement);
-    nodes[(current + direction + nodes.length) % nodes.length]?.focus();
+    const next = current === -1 ? (direction > 0 ? 0 : nodes.length - 1) : (current + direction + nodes.length) % nodes.length;
+    nodes[next]?.focus();
 }
 

@@ -1,4 +1,14 @@
 {
+    "graph": {
+        "entry": "chapter_one.start",
+        "exits": [
+            "ending"
+        ],
+        "nodes": [
+            "chapter_one.start",
+            "chapter_one.tone_choice"
+        ]
+    },
     "$schema": "zerith/scene",
     "commands": [
         {
@@ -117,16 +127,6 @@
             "type": "choice"
         }
     ],
-    "graph": {
-        "entry": "chapter_one.start",
-        "exits": [
-            "ending"
-        ],
-        "nodes": [
-            "chapter_one.start",
-            "chapter_one.tone_choice"
-        ]
-    },
     "id": "chapter_one",
     "localeNamespace": "scene.chapter_one",
     "schemaVersion": 2

@@ -50,7 +50,7 @@ export function AssetMetadataEditorDialog({
     const subjectId = useId();
     const titleId = useId();
     const backdropDismissal = useBackdropDismissal(onCancel, { disabled: busy });
-    useDialogFocusTrap({ active: Boolean(assetUrl ?? subject), containerReference: dialogReference });
+    useDialogFocusTrap({ active: Boolean(assetUrl ?? subject), containerReference: dialogReference, onEscape: busy ? undefined : onCancel });
 
     const displaySubject = subject ?? assetUrl;
     if (!displaySubject) return;

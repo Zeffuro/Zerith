@@ -1,32 +1,14 @@
-import { copyFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
+import { assertExportPaths, copyProjectPublicFiles } from './scripts/export-paths.mjs';
+
+export { copyProjectPublicFiles } from './scripts/export-paths.mjs';
+
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = path.resolve(currentDirectory, '../..');
-
-export function copyProjectPublicFiles(gameDirectory: string, outDirectory: string): void {
-    const walk = (directory: string) => {
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
-            if (['.dev_docs', '.git', 'node_modules'].includes(entry.name.toLowerCase())) continue;
-            const source = path.join(directory, entry.name);
-            if (entry.isSymbolicLink()) throw new Error(`Cannot export symbolic link: ${source}`);
-            if (entry.isDirectory()) {
-                walk(source);
-            } else if (entry.isFile()) {
-                const relative = path.relative(gameDirectory, source);
-                const output = path.join(outDirectory, relative);
-                if (relative === 'index.html' || relative === 'zerith.content.json' || relative.startsWith(`zerith-player${path.sep}`)) {
-                    throw new Error(`Project file conflicts with player output: ${relative}`);
-                }
-                mkdirSync(path.dirname(output), { recursive: true });
-                copyFileSync(source, output);
-            }
-        }
-    };
-    walk(gameDirectory);
-}
 
 function resolveConfiguredPath(configuredPath: string | undefined, fallbackPath: string): string {
     if (!configuredPath) {
@@ -48,17 +30,36 @@ export default defineConfig(({ command }) => {
         path.resolve(currentDirectory, 'dist'),
     );
 
+    if (command === 'build') assertExportPaths(gameDirectory, outDirectory);
+
     return {
         appType: 'mpa',
         base: process.env.ZERITH_BASE ?? (command === 'build' ? './' : '/'),
         build: {
             emptyOutDir: true,
             outDir: outDirectory,
+            rolldownOptions: {
+                output: {
+                    assetFileNames: ({ originalFileNames }) => originalFileNames.some(file => file.replaceAll('\\', '/').includes('src/assets/button-art/'))
+                        ? 'zerith-player/[name]-[hash][extname]'
+                        : 'assets/[name]-[hash][extname]',
+                },
+            },
         },
         plugins: [{
             apply: 'build',
+            generateBundle() {
+                // eslint-disable-next-line unicorn/no-this-outside-of-class -- Vite exposes asset emission on the hook context.
+                this.emitFile({
+                    fileName: 'zerith-player/THIRD_PARTY_NOTICES.txt',
+                    source: readFileSync(new URL('src/assets/button-art/THIRD_PARTY_NOTICES.txt', import.meta.url), 'utf8'),
+                    type: 'asset',
+                });
+            },
             name: 'zerith-project-files',
-            writeBundle: () => copyProjectPublicFiles(gameDirectory, outDirectory),
+            writeBundle: () => {
+                if (process.env.ZERITH_COPY_PROJECT !== 'cli') copyProjectPublicFiles(gameDirectory, outDirectory);
+            },
         }],
         publicDir: command === 'serve' ? gameDirectory : false,
         root: currentDirectory,

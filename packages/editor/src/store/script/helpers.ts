@@ -6,6 +6,9 @@ import type { ScriptPath } from '../../utils/scriptPathUtilities';
 
 import { isRecord } from '../../utils/typeGuards';
 
+const branchFields = new Map<string, readonly string[]>([
+    ['block', ['commands']], ['for', ['body']], ['if', ['onTrue', 'onFalse']], ['while', ['body']],
+]);
 
 export function isRootIndexPath(p: ScriptPath): p is [number] {
     return p.length === 1 && typeof p[0] === 'number';
@@ -72,9 +75,11 @@ function applyLegacyIfMigration(next: Record<string, unknown>): void {
 }
 
 function applyRecursiveBranchNormalization(next: Record<string, unknown>): void {
-    if (Array.isArray(next.onTrue)) next.onTrue = next.onTrue.map((child) => normalizeNode(child));
-    if (Array.isArray(next.onFalse)) next.onFalse = next.onFalse.map((child) => normalizeNode(child));
-    if (Array.isArray(next.body)) next.body = next.body.map((child) => normalizeNode(child));
+    const fields = typeof next.type === 'string' ? branchFields.get(next.type) ?? [] : [];
+    for (const field of fields) {
+        const value = next[field];
+        if (Array.isArray(value)) next[field] = value.map(child => normalizeNode(child));
+    }
 }
 
 function applySchemaDefaults(next: Record<string, unknown>): void {
@@ -86,10 +91,10 @@ function applySchemaDefaults(next: Record<string, unknown>): void {
     if (!objectSchema) return;
 
     for (const [fieldKey, rawFieldSchema] of Object.entries(objectSchema.shape)) {
-        if (fieldKey === 'type' || next[fieldKey] !== undefined) continue;
+        if (fieldKey === 'type' || (Object.hasOwn(next, fieldKey) && next[fieldKey] !== undefined)) continue;
         const defaultValue = getSchemaDefaultValue(rawFieldSchema as unknown as z.ZodTypeAny);
         if (defaultValue !== undefined) {
-            next[fieldKey] = defaultValue;
+            Object.defineProperty(next, fieldKey, { configurable: true, enumerable: true, value: defaultValue, writable: true });
         }
     }
 }

@@ -1,4 +1,5 @@
 import type { NonMacroEditorCommandType } from '../../plugins/types';
+import type { NewProjectTemplateId } from '../../services/createNewProject';
 import type { ScriptPath } from '../../utils/scriptPathUtilities';
 
 export interface ClipboardValidationAssetSlice {
@@ -133,11 +134,12 @@ export interface UiPrefsSlice {
     lastManualSaveAt: number;
     markManualSave: () => void;
     newProjectModalGeneration: number;
+    newProjectTemplateId: NewProjectTemplateId;
     openCommandPalette: () => void;
     openExportGameModal: () => void;
     openGlobalSearchPopup: (mode?: GlobalSearchLaunchMode) => void;
     openGlobalSearchReplacePopup: () => void;
-    openNewProjectModal: () => void;
+    openNewProjectModal: (templateId?: NewProjectTemplateId) => void;
     openReleaseNotesModal: () => void;
     openSettingsModal: () => void;
     previewLocale: string | undefined;

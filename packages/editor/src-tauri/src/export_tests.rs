@@ -197,10 +197,9 @@ fn streams_project_file_bytes_identically_to_directory_zip_and_cache_hash() {
     assert_eq!(hashes.len(), 1);
     let hash = serde_json::to_value(&hashes["large source ü.bin"]).unwrap();
     assert_eq!(hash["size"].as_u64().unwrap(), bytes.len() as u64);
-    use sha2::{Digest, Sha256};
     assert_eq!(
         hash["hash"].as_str().unwrap(),
-        format!("{:x}", Sha256::digest(&bytes))
+        "3309dce50031a823055d8d5124dab6e5b7d4ceb5514d5704a3a262067ae8a479"
     );
     let result = write_export(request).unwrap();
     assert_eq!(

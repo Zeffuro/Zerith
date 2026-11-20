@@ -2,43 +2,53 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { Engine, type EngineDeps } from '../Engine';
 import { EventBus } from '../managers/EventBus';
+import { EvidenceManager } from '../managers/EvidenceManager';
+import { FlowManager } from '../managers/FlowManager';
 import { HistoryManager } from '../managers/HistoryManager';
 import { type SaveState } from '../managers/SaveManager';
 import { SceneManager } from '../managers/SceneManager';
 import { StateManager } from '../managers/StateManager';
 import { createDefaultSystemState } from '../types';
 
-function harness() {
+async function harness() {
     const events = new EventBus();
     const preload = vi.fn(async () => {});
     const scenes = new SceneManager({ assets: { preloadSceneAssets: preload }, events, logger: { error: vi.fn() } });
     scenes.loadScenes({ intro: [{ speaker: 'Narrator', text: 'Saved line', type: 'dialogue' }] });
-    scenes.currentSceneName = 'intro';
+    await scenes.jumpToScene('intro');
+    preload.mockClear();
     const state = new StateManager(events);
     state.replaceState({ current: true });
     const history = new HistoryManager();
     history.push('Narrator', 'Current line');
     const release = vi.fn();
-    const flow = { acquireSuspension: vi.fn(() => release), destroyHandlers: vi.fn(), isStarted: true,
-        reset: vi.fn(), resetHandlers: vi.fn(), restoreSaveContinuation: vi.fn(), start: vi.fn(), stop: vi.fn() };
-    const items = { clear: vi.fn(), deserialize: vi.fn() };
+    const nativeFlow = new FlowManager({ events, handlers: new Map(), logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } as never, scenes });
+    const acquire = nativeFlow.acquireSuspension.bind(nativeFlow);
+    const reset = vi.fn(nativeFlow.reset.bind(nativeFlow)), resetHandlers = vi.fn(nativeFlow.resetHandlers.bind(nativeFlow)), start = vi.fn(nativeFlow.start.bind(nativeFlow));
+    const flow = Object.assign(nativeFlow, { acquireSuspension: vi.fn(() => { const done = acquire(); return () => { release(); done(); }; }), reset, resetHandlers, start });
+    flow.registerHandler({ autoNext: false, execute: () => {}, type: 'dialogue' });
+    flow.start(); for (let index = 0; index < 30; index++) await Promise.resolve();
+    flow.start.mockClear();
+    const nativeItems = new EvidenceManager();
+    const deserialize = vi.fn(nativeItems.deserialize.bind(nativeItems));
+    const items = Object.assign(nativeItems, { deserialize });
     const engine = new Engine({}, { animations: { clear: vi.fn() }, assets: { preloadSceneAssets: preload }, audio: { stopAll: vi.fn() },
         display: { clearLayers: vi.fn() }, events, flow, history, input: { detach: vi.fn() }, items,
         notifications: {}, overlay: {}, saves: {}, scenes, spritesheets: {}, startScreen: {}, state } as unknown as EngineDeps);
     const save: SaveState = { index: 0, meta: { savedAt: 1, sceneName: 'intro', slot: 1 }, saveSchemaVersion: 2, sceneName: 'intro', state: { restored: true },
         system: createDefaultSystemState() };
-    return { engine, flow, history, items, preload, release, save, scenes, state };
+    return { calls: { deserialize, reset, resetHandlers, start }, engine, flow, history, items, preload, release, save, scenes, state };
 }
 
 describe('Engine save restoration', () => {
     it('rejects direct unknown save versions before touching the current game', async () => {
-        const h = harness();
+        const h = await harness();
         await expect(h.engine.applySaveState({ ...h.save, saveSchemaVersion: 999 } as unknown as SaveState)).rejects.toThrow(/version/);
-        expect(h.flow.reset).not.toHaveBeenCalled();
+        expect(h.calls.reset).not.toHaveBeenCalled();
     });
 
     it('preloads saved presentation assets from previous scenes strictly before clearing', async () => {
-        const h = harness();
+        const h = await harness();
         h.save.system.background = '/old-background.png';
         h.save.system.bgm = '/old-music.ogg';
         h.save.system.sprites.guide = { assetUrl: '/old-guide.png' };
@@ -49,28 +59,28 @@ describe('Engine save restoration', () => {
             { action: 'play', assetUrl: '/old-music.ogg', type: 'bgm' },
             { action: 'show', assetUrl: '/old-guide.png', id: 'guide', type: 'sprite' },
         ], { strict: true });
-        expect(h.flow.reset).not.toHaveBeenCalled();
+        expect(h.calls.reset).not.toHaveBeenCalled();
         expect(h.state.state).toEqual({ current: true });
     });
     it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1, 2])('rejects cursor %s without clearing the current game', async index => {
-        const h = harness();
+        const h = await harness();
         await expect(h.engine.applySaveState({ ...h.save, index })).rejects.toThrow(/cursor/);
         expect(h.state.state).toEqual({ current: true });
         expect(h.history.length).toBe(1);
-        expect(h.flow.reset).not.toHaveBeenCalled();
+        expect(h.calls.reset).not.toHaveBeenCalled();
     });
 
     it('preserves the current game when assets fail to preload', async () => {
-        const h = harness();
+        const h = await harness();
         h.preload.mockRejectedValueOnce(new Error('Missing asset'));
         await expect(h.engine.applySaveState(h.save)).rejects.toThrow('Missing asset');
         expect(h.state.state).toEqual({ current: true });
-        expect(h.flow.reset).not.toHaveBeenCalled();
+        expect(h.calls.reset).not.toHaveBeenCalled();
         expect(h.release).toHaveBeenCalledTimes(1);
     });
 
     it('rejects navigation during saved presentation preloading after scene preparation', async () => {
-        const h = harness();
+        const h = await harness();
         h.save.system.background = '/saved-background.png';
         let finish!: () => void;
         h.preload.mockResolvedValueOnce().mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
@@ -79,12 +89,12 @@ describe('Engine save restoration', () => {
         h.scenes.cancelSceneLoad();
         finish();
         await expect(load).rejects.toThrow(/changed/);
-        expect(h.flow.reset).not.toHaveBeenCalled();
+        expect(h.calls.reset).not.toHaveBeenCalled();
         expect(h.state.state).toEqual({ current: true });
     });
 
     it('rejects missing scenes and stale content before destructive cleanup', async () => {
-        const h = harness();
+        const h = await harness();
         await expect(h.engine.applySaveState({ ...h.save, sceneName: 'missing' })).rejects.toThrow();
         let finish!: () => void;
         h.preload.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
@@ -92,12 +102,12 @@ describe('Engine save restoration', () => {
         h.scenes.addScene('intro', [{ speaker: 'Narrator', text: 'Edited line', type: 'dialogue' }]);
         finish();
         await expect(load).rejects.toThrow(/changed/);
-        expect(h.flow.reset).not.toHaveBeenCalled();
+        expect(h.calls.reset).not.toHaveBeenCalled();
         expect(h.state.state).toEqual({ current: true });
     });
 
     it.each(['clear', 'stop', 'destroy'] as const)('%s cancels a pending restore', async operation => {
-        const h = harness();
+        const h = await harness();
         let finish!: () => void;
         h.preload.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
         const load = h.engine.applySaveState(h.save);
@@ -109,7 +119,7 @@ describe('Engine save restoration', () => {
     });
 
     it('gives the latest load ownership and never resurrects an older prepared save', async () => {
-        const h = harness();
+        const h = await harness();
         let finish!: () => void;
         h.preload.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
         const old = h.engine.applySaveState(h.save);
@@ -117,17 +127,19 @@ describe('Engine save restoration', () => {
         finish();
         await expect(old).rejects.toThrow(/changed|cancelled/);
         expect(h.state.state).toEqual({ latest: true });
-        expect(h.flow.reset).toHaveBeenCalledTimes(1);
+        expect(h.calls.reset).not.toHaveBeenCalled();
+        expect(h.calls.resetHandlers).toHaveBeenCalledTimes(1);
     });
 
     it('commits state, inventory and history and starts playback without awaiting a presentation', async () => {
-        const h = harness();
-        h.flow.start.mockImplementation(() => { void new Promise(() => {}); });
+        const h = await harness();
+        h.calls.start.mockImplementation(() => { void new Promise(() => {}); });
         await h.engine.applySaveState(h.save);
         expect(h.state.state).toEqual({ restored: true });
         expect(h.history.length).toBe(0);
-        expect(h.items.deserialize).toHaveBeenCalledWith([]);
-        expect(h.flow.start).toHaveBeenCalledTimes(1);
+        expect(h.calls.deserialize).not.toHaveBeenCalled();
+        expect(h.items.getAll()).toEqual([]);
+        expect(h.calls.start).toHaveBeenCalledTimes(1);
         expect(h.release).toHaveBeenCalledTimes(1);
     });
 });

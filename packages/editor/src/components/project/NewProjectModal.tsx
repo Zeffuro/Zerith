@@ -8,10 +8,12 @@ import {
     NEW_PROJECT_TEMPLATES,
     type NewProjectTemplateId,
 } from '../../services/createNewProject';
+import { openFirstVnGuide } from '../../services/firstVn/guide';
 import { fsPickDirectory } from '../../services/fs';
 import { basenameFromPath, openProjectEntry } from '../../services/openProjectEntry';
 import { isTauriRuntime } from '../../services/runtime/runtimeEnvironment';
 import { createAndOpenNewProject } from '../../store/actions/projectDestinationActions';
+import { projectRootFromManifestPath } from '../../store/project/projectPreparation';
 import { useProjectStore } from '../../store/storeBootstrap';
 import { useEditorStore } from '../../store/useEditorStore';
 import { editorTheme as t } from '../../theme/editorTheme';
@@ -24,6 +26,7 @@ export function NewProjectModal() {
     const isOpen = useEditorStore((state) => state.isNewProjectModalOpen);
     const uiScale = useEditorStore((state) => state.uiScale);
     const modalGeneration = useEditorStore(state => state.newProjectModalGeneration);
+    const requestedTemplate = useEditorStore(state => state.newProjectTemplateId);
     const browseSequence = useRef(0);
     const dialogReference = useRef<HTMLDivElement | null>(null);
     const descriptionId = useId();
@@ -46,28 +49,12 @@ export function NewProjectModal() {
         setAuthor('');
         setDirectory('');
         setIsCreating(false);
-        setName(getNewProjectTemplateDefaultName('blank'));
+        setName(getNewProjectTemplateDefaultName(requestedTemplate));
         setStatusMessage(undefined);
-        setTemplateId('blank');
-    }, [isOpen, modalGeneration]);
+        setTemplateId(requestedTemplate);
+    }, [isOpen, modalGeneration, requestedTemplate]);
 
-    useEffect(() => {
-        if (!isOpen) {
-            return;
-        }
-
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape' && !isCreating) {
-                closeNewProjectModal();
-            }
-        };
-
-        globalThis.addEventListener('keydown', onKeyDown);
-        return () => {
-            globalThis.removeEventListener('keydown', onKeyDown);
-        };
-    }, [closeNewProjectModal, isCreating, isOpen]);
-    useDialogFocusTrap({ active: isOpen, containerReference: dialogReference });
+    useDialogFocusTrap({ active: isOpen, containerReference: dialogReference, onEscape: isCreating ? undefined : closeNewProjectModal });
     const backdropDismissal = useBackdropDismissal(closeNewProjectModal, { disabled: isCreating });
 
     if (!isOpen) {
@@ -135,9 +122,18 @@ export function NewProjectModal() {
 
             if (!result || !useEditorStore.getState().isNewProjectModalOpen || generation !== useEditorStore.getState().newProjectModalGeneration) return;
 
+            const projectGeneration = useProjectStore.getState().projectGeneration;
+            const openedRoot = projectRootFromManifestPath(result.manifestPath);
+            const ownsProject = () => {
+                const project = useProjectStore.getState();
+                return project.projectGeneration === projectGeneration && project.projectPath === openedRoot;
+            };
             if (isTauriRuntime()) addRecentProject(result.manifestPath);
-            await openInitialNewProjectEntry(result.initialEntryPath);
-            if (isCurrent()) closeNewProjectModal();
+            if (ownsProject()) await openInitialNewProjectEntry(result.initialEntryPath);
+            if (isCurrent()) {
+                closeNewProjectModal();
+                if (result.templateId === 'first-vn' && ownsProject()) openFirstVnGuide();
+            }
         } catch (error) {
             console.error('Failed to create project:', error);
             if (isCurrent()) setStatusMessage(`Failed to create project: ${error instanceof Error ? error.message : String(error)}`);

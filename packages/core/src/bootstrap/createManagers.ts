@@ -1,5 +1,6 @@
 import type { EngineDeps } from '../Engine';
 import type { EngineConfig } from '../EngineConfig';
+import type { DialogueHandler } from '../handlers/DialogueHandler';
 import type { CommandHandlerRegistry } from '../interfaces/ICommandHandler';
 import type { IOverlayConfigProvider, IStorageProvider, IThemeProvider } from '../interfaces/providers';
 import type { FlowManagerDeps } from '../managers/FlowManager';
@@ -21,18 +22,23 @@ import { HistoryManager } from '../managers/HistoryManager';
 import { InputManager } from '../managers/InputManager';
 import { NotificationManager } from '../managers/NotificationManager';
 import { OverlayManager } from '../managers/OverlayManager';
+import { READ_PROGRESS_STORAGE_KEY, ReadProgressManager } from '../managers/ReadProgressManager';
 import { SaveManager } from '../managers/SaveManager';
 import { SceneManager } from '../managers/SceneManager';
 import { SpritesheetManager } from '../managers/SpritesheetManager';
 import { StartScreenManager } from '../managers/StartScreenManager';
 import { StateManager } from '../managers/StateManager';
+import { readAuthoredStorageOverride, resolveAuthoredReadStorageKey } from '../runtime/authoredReadProgressCodec';
+import { PresentationAccessibility, stageTextScale } from '../runtime/presentationAccessibility';
 import { LEGACY_CONTENT_SCHEMA_VERSION } from '../schemas/contentVersionSchemas';
 import { Logger } from '../utils/Logger';
 import { DefaultTheme } from '../utils/Theme';
 
 export interface CreateManagersOptions {
+    authoredReadStorageKey?: string;
     config: EngineConfig;
     contentSchemaVersion?: ContentSchemaVersion;
+    readProgressKey?: string;
 }
 
 export interface CreateManagersResult {
@@ -54,10 +60,13 @@ export function createManagers(options: CreateManagersOptions): CreateManagersRe
         contentSchemaVersion = LEGACY_CONTENT_SCHEMA_VERSION,
     } = options;
 
+    const authoredStorageKey = readAuthoredStorageOverride(options, 'authoredReadStorageKey');
+    resolveAuthoredReadStorageKey(options.readProgressKey ?? READ_PROGRESS_STORAGE_KEY, authoredStorageKey);
     const events = new EventBus();
     const animations = new AnimationManager();
     const audio = new AudioManager(config.audio);
     const display = new DisplayManager(config.display);
+    const presentationAccessibility = new PresentationAccessibility(config.accessibility);
     const history = new HistoryManager();
     const evidence = new EvidenceManager();
     const state = new StateManager(events);
@@ -85,9 +94,17 @@ export function createManagers(options: CreateManagersOptions): CreateManagersRe
 
     const theme = createTheme(config);
     const themeProvider: IThemeProvider = {
-        getTheme: () => theme,
+        getTheme: () => {
+            const { backgroundOpacity, highContrast, textSize } = presentationAccessibility.appearance;
+            return {
+                ...theme,
+                ...(highContrast ? { accentColor: 0xFF_D5_4A, borderColor: 0xFF_FF_FF, boxColor: 0x00_00_00, hoverColor: 0x44_44_44 } : {}),
+                boxAlpha: backgroundOpacity ?? (highContrast ? 1 : theme.boxAlpha),
+                fontSize: textSize ?? theme.fontSize,
+            };
+        },
     };
-    const overlayConfigProvider = createOverlayConfigProvider(config);
+    const overlayConfigProvider = createOverlayConfigProvider(config, presentationAccessibility, display);
 
     const overlay = new OverlayManager({
         display,
@@ -100,10 +117,12 @@ export function createManagers(options: CreateManagersOptions): CreateManagersRe
     const inputContext: IInputContext = {
         isOverlayOpen: () => overlay.isOpen,
         isStarted: () => flow.isStarted,
+        scrollDialogue: direction => (flow.getHandler('dialogue') as DialogueHandler | undefined)?.scrollMessage?.(direction) === true,
     };
     const input = new InputManager(events, inputContext, config.input);
 
     const storage = resolveStorageProvider(config.storage);
+    const readProgress = new ReadProgressManager(storage, message => logger.warn(message), options.readProgressKey, { authoredStorageKey });
 
     const saveContext: SaveContext = {
         captureThumbnailDataUrl: () => display.captureThumbnailDataUrl(),
@@ -151,6 +170,8 @@ export function createManagers(options: CreateManagersOptions): CreateManagersRe
         items: evidence,
         notifications,
         overlay,
+        presentationAccessibility,
+        readProgress,
         saves: saveManager,
         scenes: sceneManager,
         spritesheets,
@@ -176,35 +197,40 @@ function clamp(value: number, min: number, max: number): number {
     return Math.min(max, Math.max(min, value));
 }
 
-function createOverlayConfigProvider(config: EngineConfig): IOverlayConfigProvider {
+function createOverlayConfigProvider(config: EngineConfig, accessibility: PresentationAccessibility, display: DisplayManager): IOverlayConfigProvider {
     return {
         getConfig: () => {
             const textScale = clamp(config.accessibility?.textScale ?? 1, 0.75, 2);
+            const { highContrast, uiScale } = accessibility.appearance;
             const baseConfig = {
-            backgroundAlpha: 0.85,
-            backgroundColor: 0x00_00_00,
-            buttonAlpha: 0.9,
-            buttonColor: 0x22_22_44,
-            buttonHeight: 50,
-            buttonHoverColor: 0x33_33_99,
-            buttonSpacing: 12,
-            buttonWidth: 300,
-            fontFamily: 'Courier New',
-            fontSize: 22,
-            textColor: 0xFF_FF_FF,
-            uiScale: 1,
-            ...config.overlay,
+                backgroundAlpha: 0.85,
+                backgroundColor: 0x00_00_00,
+                buttonAlpha: 0.9,
+                buttonColor: 0x22_22_44,
+                buttonHeight: 50,
+                buttonHoverColor: 0x33_33_99,
+                buttonSpacing: 12,
+                buttonWidth: 300,
+                fontFamily: 'Courier New',
+                fontSize: 22,
+                textColor: 0xFF_FF_FF,
+                uiScale: 1,
+                ...config.overlay,
             };
 
             return {
                 ...baseConfig,
-                ...(config.accessibility?.highContrast ? {
+                ...(highContrast ? {
+                    backgroundAlpha: 1,
                     backgroundColor: 0x00_00_00,
                     buttonColor: 0x11_11_11,
                     buttonHoverColor: 0x44_44_44,
                     textColor: 0xFF_FF_FF,
                 } : {}),
-                fontSize: Math.round(baseConfig.fontSize * textScale),
+                buttonHeight: baseConfig.buttonHeight * uiScale,
+                buttonWidth: Math.min(display.width * 0.9, baseConfig.buttonWidth * uiScale),
+                fontSize: Math.round(baseConfig.fontSize * textScale * stageTextScale(display, uiScale)),
+                uiScale: baseConfig.uiScale * uiScale,
             };
         },
     };
@@ -216,22 +242,9 @@ function createTheme(config: EngineConfig): ReturnType<IThemeProvider['getTheme'
         ...DefaultTheme,
         ...config.theme,
     };
-    const scaledTheme = {
+    return {
         ...theme,
         fontSize: Math.round(theme.fontSize * textScale),
-    };
-
-    if (!config.accessibility?.highContrast) {
-        return scaledTheme;
-    }
-
-    return {
-        ...scaledTheme,
-        accentColor: 0xFF_D5_4A,
-        borderColor: 0xFF_FF_FF,
-        boxAlpha: Math.max(scaledTheme.boxAlpha, 0.95),
-        boxColor: 0x00_00_00,
-        hoverColor: 0x44_44_44,
     };
 }
 

@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useMemo, useRef, useState } from 'react';
 
 import { activateWorkbenchTab } from '../../../services/activateWorkbenchTab';
 import { executeWorkbenchTabAction } from '../../../store/actions/workbenchTabActions';
@@ -7,12 +7,18 @@ import { useProjectStore } from '../../../store/storeBootstrap';
 import { useEditorStore } from '../../../store/useEditorStore';
 import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 import { editorTheme as t } from '../../../theme/editorTheme';
+import { contextMenuAnchor, type ContextMenuAnchor, finishContextMenu, isContextMenuKey, KeyboardContextMenu } from '../KeyboardContextMenu';
 
-type ContextMenuState = {
+type ContextMenuState = (ContextMenuAnchor & {
+    onClose: () => void;
     tabId: string;
-    x: number;
-    y: number;
-} | undefined;
+}) | undefined;
+
+export const WORKBENCH_PANEL_DOM_ID = 'zerith-workbench-panel';
+
+export function workbenchTabDomId(id: string): string {
+    return `zerith-workbench-tab-${encodeURIComponent(id)}`;
+}
 
 export function WorkbenchTabs() {
     const uiScale = useEditorStore((s) => s.uiScale);
@@ -32,20 +38,65 @@ export function WorkbenchTabs() {
         [tabs]
     );
 
-    useEffect(() => {
-        const onDocumentClick = () => setContext(undefined);
-        const onEsc = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') setContext(undefined);
-        };
-        document.addEventListener('mousedown', onDocumentClick);
-        document.addEventListener('keydown', onEsc);
-        return () => {
-            document.removeEventListener('mousedown', onDocumentClick);
-            document.removeEventListener('keydown', onEsc);
-        };
-    }, []);
-
     if (tabs.length === 0) return;
+
+    const focusTab = (id: string) => {
+        const elements = stripReference.current?.querySelectorAll<HTMLElement>('[role="tab"]');
+        if (elements) [...elements].find(tab => tab.id === workbenchTabDomId(id))?.focus();
+    };
+    const closeTab = (tabId: string) => {
+        const hadFocus = Boolean(stripReference.current?.contains(document.activeElement));
+        executeWorkbenchTabAction({ action: 'close', tabId });
+        if (!hadFocus) return;
+        const nextId = useWorkbenchStore.getState().activeTabId;
+        if (nextId) focusTab(nextId);
+        else document.querySelector<HTMLElement>('button[title="Open Project"]')?.focus();
+    };
+    const openContextMenu = (anchor: ContextMenuAnchor, tabId: string) => {
+        setContext({ ...anchor, onClose: () => setContext(undefined), tabId });
+        executeWorkbenchTabAction({ action: 'activate', tabId });
+    };
+    const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+        if (isContextMenuKey(event) || event.key === 'Delete') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.key === 'Delete') closeTab(tabs[index].id);
+            else openContextMenu(contextMenuAnchor(event), tabs[index].id);
+            return;
+        }
+
+        let nextIndex: number;
+        switch (event.key) {
+            case 'ArrowLeft': {
+                nextIndex = (index - 1 + tabs.length) % tabs.length;
+                break;
+            }
+            case 'ArrowRight': {
+                nextIndex = (index + 1) % tabs.length;
+                break;
+            }
+            case 'End': {
+                nextIndex = tabs.length - 1;
+                break;
+            }
+            case 'Home': {
+                nextIndex = 0;
+                break;
+            }
+            default: {
+                return;
+            }
+        }
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const next = tabs[nextIndex];
+        if (nextIndex !== index) {
+            focusTab(next.id);
+            void activateWorkbenchTab(next.id);
+        }
+    };
+    const contextualIndex = context ? tabIndexById.get(context.tabId) : undefined;
 
     const menuButtonStyle: React.CSSProperties = {
         background: 'transparent',
@@ -59,8 +110,9 @@ export function WorkbenchTabs() {
         width: '100%',
     };
 
-    return (
+    const tabStrip = (
         <div
+            aria-label="Open files"
             className="zerith-scrollbar"
             onDragEnd={() => {
                 setDragTabId(undefined);
@@ -95,6 +147,7 @@ export function WorkbenchTabs() {
             ref={(element) => {
                 stripReference.current = element ?? undefined;
             }}
+            role="tablist"
             style={{
                 alignItems: 'center',
                 background: t.bg.panel,
@@ -107,7 +160,7 @@ export function WorkbenchTabs() {
             }}
         >
             {tabs.map((tab, index) => {
-                const active = tab.id === activeTabId;
+                const active = tab.id === (activeTabId ?? tabs[0].id);
                 const dirty = Boolean(tab.dirty || dirtyFiles.has(tab.path));
                 const showDropBefore = dropIndex === index;
                 const showDropAfter = dropIndex === index + 1 && index === tabs.length - 1;
@@ -131,8 +184,9 @@ export function WorkbenchTabs() {
                             onClick={() => void activateWorkbenchTab(tab.id)}
                             onContextMenu={(event) => {
                                 event.preventDefault();
-                                setContext({ tabId: tab.id, x: event.clientX, y: event.clientY });
-                                executeWorkbenchTabAction({ action: 'activate', tabId: tab.id });
+                                const anchor = contextMenuAnchor(event);
+                                const opener = event.currentTarget.querySelector('button[role="tab"]');
+                                if (opener instanceof HTMLElement) openContextMenu({ ...anchor, opener }, tab.id);
                             }}
                             onDragStart={(event) => {
                                 setDragTabId(tab.id);
@@ -154,15 +208,26 @@ export function WorkbenchTabs() {
                             }}
                             title={dirty ? `${tab.path} (unsaved changes)` : tab.path}
                         >
-                            <span style={{ fontSize: `${12 * uiScale}px` }}>
+                            <button
+                                aria-controls={WORKBENCH_PANEL_DOM_ID}
+                                aria-keyshortcuts="Shift+F10 Delete"
+                                aria-selected={active}
+                                id={workbenchTabDomId(tab.id)}
+                                onKeyDown={(event) => onTabKeyDown(event, index)}
+                                role="tab"
+                                style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', font: 'inherit', fontSize: `${12 * uiScale}px`, padding: 0 }}
+                                tabIndex={active ? 0 : -1}
+                                type="button"
+                            >
                                 {tab.title}
                                 {dirty ? <span aria-label="Unsaved changes" style={{ color: t.accent.yellow, marginLeft: `${4 * uiScale}px` }}>*</span> : undefined}
-                            </span>
+                            </button>
 
                             <button
+                                aria-label={`Close ${tab.title}`}
                                 onClick={(event) => {
                                     event.stopPropagation();
-                                    executeWorkbenchTabAction({ action: 'close', tabId: tab.id });
+                                    closeTab(tab.id);
                                 }}
                                 style={{
                                     alignItems: 'center',
@@ -173,7 +238,9 @@ export function WorkbenchTabs() {
                                     display: 'inline-flex',
                                     padding: 0,
                                 }}
+                                tabIndex={active ? 0 : -1}
                                 title="Close"
+                                type="button"
                             >
                                 <X size={12 * uiScale} />
                             </button>
@@ -193,9 +260,16 @@ export function WorkbenchTabs() {
                 );
             })}
 
-            {context && (
-                <div
-                    onMouseDown={(event) => event.stopPropagation()}
+        </div>
+    );
+
+    return (
+        <>
+            {tabStrip}
+            {context && contextualIndex !== undefined && (
+                <KeyboardContextMenu
+                    label="Open file actions"
+                    menu={context}
                     style={{
                         background: t.bg.popup,
                         border: `1px solid ${t.border.normal}`,
@@ -211,8 +285,8 @@ export function WorkbenchTabs() {
                 >
                     <button
                         onClick={() => {
-                            executeWorkbenchTabAction({ action: 'close', tabId: context.tabId });
-                            setContext(undefined);
+                            finishContextMenu(context);
+                            closeTab(context.tabId);
                         }}
                         style={menuButtonStyle}
                     >
@@ -221,8 +295,8 @@ export function WorkbenchTabs() {
 
                     <button
                         onClick={() => {
+                            finishContextMenu(context);
                             executeWorkbenchTabAction({ action: 'closeOthers', tabId: context.tabId });
-                            setContext(undefined);
                         }}
                         style={menuButtonStyle}
                     >
@@ -231,15 +305,23 @@ export function WorkbenchTabs() {
 
                     <button
                         onClick={() => {
+                            finishContextMenu(context);
                             executeWorkbenchTabAction({ action: 'closeToRight', tabId: context.tabId });
-                            setContext(undefined);
                         }}
                         style={menuButtonStyle}
                     >
                         Close Tabs to Right
                     </button>
-                </div>
+                    <button disabled={contextualIndex === 0} onClick={() => {
+                        finishContextMenu(context);
+                        executeWorkbenchTabAction({ action: 'reorder', fromId: context.tabId, toIndex: contextualIndex - 1 });
+                    }} style={menuButtonStyle} type="button">Move Tab Left</button>
+                    <button disabled={contextualIndex === tabs.length - 1} onClick={() => {
+                        finishContextMenu(context);
+                        executeWorkbenchTabAction({ action: 'reorder', fromId: context.tabId, toIndex: contextualIndex + 2 });
+                    }} style={menuButtonStyle} type="button">Move Tab Right</button>
+                </KeyboardContextMenu>
             )}
-        </div>
+        </>
     );
 }

@@ -7,6 +7,7 @@ import { editorTheme as t } from '../../../theme/editorTheme';
 import { minimumInteractiveTargetSize } from '../../../theme/styleHelpers';
 
 type Properties = {
+    inputId?: string;
     inputStyle?: CSSProperties;
     kind?: 'all' | 'audio' | 'bg' | 'bgm' | 'font' | 'sfx' | 'sprite' | 'voice';
     listId: string;
@@ -16,6 +17,7 @@ type Properties = {
 };
 
 export function AssetPickerField({
+    inputId,
     inputStyle,
     kind = 'all',
     listId,
@@ -42,6 +44,7 @@ export function AssetPickerField({
     return (
         <div style={{ alignItems: 'center', display: 'flex', gap: 6 }}>
             <input
+                id={inputId}
                 list={listId}
                 onChange={(event) => onChange(event.target.value)}
                 placeholder={placeholder}

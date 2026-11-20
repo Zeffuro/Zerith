@@ -1,3 +1,5 @@
+#[path = "../../../desktop-shared/accessibility.rs"]
+mod accessibility;
 mod desktop_export;
 mod export;
 mod git;
@@ -31,6 +33,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
+            accessibility::accessibility_announce,
             installed_smoke::installed_smoke_config,
             installed_smoke::installed_smoke_complete,
             export::export_game,

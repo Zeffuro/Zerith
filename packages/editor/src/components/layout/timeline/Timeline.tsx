@@ -4,6 +4,7 @@ import { MouseEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useStat
 
 import type { NonMacroEditorCommandType, PluginNode } from '../../../plugins/types';
 import type { ScriptPath } from '../../../utils/scriptPathUtilities';
+import type { ContextMenuAnchor } from '../KeyboardContextMenu';
 
 import { usePluginRegistry } from '../../../hooks/usePluginRegistry';
 import { createDefaultCommand, getAllPlugins, getPlugin } from '../../../plugins/commandPlugins';
@@ -19,6 +20,7 @@ import { useSettingsStore } from '../../../store/useSettingsStore';
 import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 import { resolveComponentScale, editorTheme as t } from '../../../theme/editorTheme';
 import { ConfirmDialog } from '../../ConfirmDialog';
+import { MacroAuthoringBar } from './MacroAuthoringBar';
 import { resolveGraphLabelInsertion, resolveMissingGraphLabelCreations, summarizeSceneComposer } from './sceneComposerModel';
 import { TimelineCommandBar } from './TimelineCommandBar';
 import { type CommandContextMenuState, TimelineCommandContextMenu } from './TimelineCommandContextMenu';
@@ -32,6 +34,7 @@ import { TimelineTypeFilterChips } from './TimelineTypeFilterChips';
 import { useTimelineDragDrop } from './useTimelineDragDrop';
 import { useTimelineSearch } from './useTimelineSearch';
 import { useTimelineSelection } from './useTimelineSelection';
+import './Timeline.css';
 
 type FlattenContext = {
     collapsed: Record<string, boolean>;
@@ -79,11 +82,9 @@ export function Timeline() {
     const scenePaths = useProjectStore((s) => s.scenePaths);
     const scenes = useProjectStore((s) => s.scenes);
     const setMacroEntries = useProjectStore((s) => s.setMacroEntries);
-    const addMacroEntry = useProjectStore((s) => s.addMacroEntry);
     const deleteMacroEntries = useProjectStore((s) => s.deleteMacroEntries);
 
     const [contextMenu, setContextMenu] = useState<CommandContextMenuState>();
-    const contextPathReference = useRef<ScriptPath | undefined>(undefined);
 
     const { onNodeClick, selectedKeys } = useTimelineSelection();
     const {
@@ -279,7 +280,7 @@ export function Timeline() {
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
+            if (event.defaultPrevented || event.key !== 'Escape') return;
 
             const input = document.querySelector<HTMLInputElement>(`#${searchInputId}`);
             if (!input) return;
@@ -296,7 +297,7 @@ export function Timeline() {
                 setQuery('');
                 input.focus();
             } else if (active === input) {
-                input.blur();
+                rootElement.focus();
             }
         };
 
@@ -321,20 +322,6 @@ export function Timeline() {
         const target = [...nodes].find((node) => node.dataset.nodePath === key);
         target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, [selectedNodePaths]);
-
-    useEffect(() => {
-        if (!contextMenu) return;
-        const onDown = () => setContextMenu(undefined);
-        const onKey = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') setContextMenu(undefined);
-        };
-        document.addEventListener('mousedown', onDown);
-        document.addEventListener('keydown', onKey);
-        return () => {
-            document.removeEventListener('mousedown', onDown);
-            document.removeEventListener('keydown', onKey);
-        };
-    }, [contextMenu]);
 
     useEffect(() => {
         const element = timelineScrollReference.current;
@@ -365,32 +352,24 @@ export function Timeline() {
         requestDelete([[index]], 'click');
     }, [requestDelete]);
 
-    const onContextMenuNode = useCallback((event_: React.MouseEvent, path: ScriptPath, _node: unknown) => {
-        void _node;
-        event_.preventDefault();
-        event_.stopPropagation();
-
+    const onContextMenuNode = useCallback((anchor: ContextMenuAnchor, path: ScriptPath) => {
         const canPlayFrom = path.length === 1 && typeof path[0] === 'number' && !editingAllMacrosFile;
         const clipboard = useEditorStore.getState().clipboardNode;
         const canPaste = !!clipboard;
 
-        contextPathReference.current = path;
         setContextMenu({
+            ...anchor,
             canPaste,
             canPlayFrom,
             onAction: (action) => {
-                const p = contextPathReference.current;
-                if (!p) return;
                 executeTimelineContextAction({
                     action,
-                    path: p,
+                    path,
                     requestDelete,
                     triggerPlayFrom,
                 });
             },
             onClose: () => setContextMenu(undefined),
-            x: event_.clientX,
-            y: event_.clientY,
         });
     }, [editingAllMacrosFile, requestDelete, triggerPlayFrom]);
 
@@ -696,15 +675,17 @@ export function Timeline() {
 
     return (
         <div
+            aria-label="Command Timeline"
             ref={timelineRootReference}
+            role="region"
             style={{
                 backgroundColor: t.bg.app,
+                container: 'command-timeline / inline-size',
                 display: 'flex',
                 flexDirection: 'column',
                 fontSize: `${12 * uiScale}px`,
                 height: '100%',
                 minHeight: 0,
-                outline: 'none',
                 overflow: 'hidden',
                 padding: `${8 * uiScale}px`,
             }}
@@ -751,30 +732,7 @@ export function Timeline() {
                     uiScale={uiScale}
                 />
 
-                {editingAllMacrosFile && (
-                    <div>
-                        <button
-                            onClick={() => addMacroEntry()}
-                            style={{
-                                alignItems: 'center',
-                                background: t.accent.primary,
-                                border: `1px solid ${t.border.primaryBtn}`,
-                                borderRadius: t.radius.md,
-                                boxSizing: 'border-box',
-                                color: t.text.primary,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                fontSize: '0.85em',
-                                fontWeight: 'bold',
-                                height: `${26 * uiScale}px`,
-                                justifyContent: 'center',
-                                padding: `0 ${10 * uiScale}px`,
-                            }}
-                        >
-                            + Add Macro
-                        </button>
-                    </div>
-                )}
+                {editingAllMacrosFile && <MacroAuthoringBar key={activeFile} uiScale={uiScale} />}
 
                 <TimelineSearchBar
                     activeMatchDisplayIndex={activeMatchDisplayIndex}

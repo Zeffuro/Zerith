@@ -59,6 +59,7 @@ export function TimelineSearchBar({
             <Search color={t.text.muted} size={14 * uiScale} />
 
             <input
+                aria-label="Search timeline"
                 id={inputId}
                 onChange={(event) => onChangeQuery(event.target.value)}
                 onKeyDown={(event) => {
@@ -75,7 +76,6 @@ export function TimelineSearchBar({
                     color: t.text.primary,
                     flex: 1,
                     fontSize: `${13 * uiScale}px`,
-                    outline: 'none',
                 }}
                 type="text"
                 value={query}

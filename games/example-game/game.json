@@ -11,7 +11,8 @@
         "ending": "/scenes/ending.json",
         "intro": "/scenes/intro.json",
         "logic_demo": "/scenes/logic_demo.json",
-        "weather_lab": "/scenes/weather_lab.json"
+        "weather_lab": "/scenes/weather_lab.json",
+        "cafe_conversation": "/scenes/cafe_conversation.json"
     },
     "startScene": "intro",
     "title": "Zerith Example",

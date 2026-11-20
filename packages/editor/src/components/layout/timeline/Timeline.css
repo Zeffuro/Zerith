@@ -1,0 +1,9 @@
+.zerith-timeline-minimap {
+    display: flex;
+}
+
+@container command-timeline (max-width: 26em) {
+    .zerith-timeline-minimap {
+        display: none;
+    }
+}

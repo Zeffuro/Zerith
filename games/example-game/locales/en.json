@@ -27,7 +27,8 @@
             "scene.intro.choice.014.option.003.label": "Staging and presentation",
             "scene.intro.line.009": "{size:34}Zerith Example{/size}{p}Rain on the glass, two case files on the desk, and one very patient renderer.",
             "scene.intro.line.010": "I moved everything clean into this folder. No borrowed cast, no mystery licenses, no surprise assets.",
-            "scene.intro.line.013": "Where do we start?"
+            "scene.intro.line.013": "Where do we start?",
+            "scene.intro.choice.014.option.cafe.label": "A quiet conversation"
         },
         "scene.logic_demo": {
             "scene.logic_demo.choice.013.option.001.label": "Mark calibration clean",
@@ -60,6 +61,42 @@
             "scene.weather_lab.line.012": "Embers in front. A little theatrical, but I can work with theatrical.",
             "scene.weather_lab.line.017": "New room, same people. The storm did not ask permission before following us in.",
             "scene.weather_lab.line.018": "Wind is high enough to make the point, low enough that I can still see the room."
+        },
+        "scene.cafe_conversation": {
+            "scene.cafe_conversation.line.001": "The café has stacked its spare chairs. Nora has ordered two cups and touched neither.",
+            "scene.cafe_conversation.line.002": "You said this was urgent.",
+            "scene.cafe_conversation.line.003": "It was, when I rehearsed it on the way here.",
+            "scene.cafe_conversation.line.004": "She slides a sealed envelope out from under her saucer. Your name is on it.",
+            "scene.cafe_conversation.line.005": "I wrote this before you left. Then I missed my chance. Then I got very good at missing it.",
+            "cafe.give-time.label": "Give her time.",
+            "scene.cafe_conversation.line.006": "We have until they ask us to leave. Possibly a little longer if we look apologetic.",
+            "scene.cafe_conversation.line.007": "That is an extremely specific amount of time.",
+            "scene.cafe_conversation.line.008": "Her shoulders drop. Only a fraction, but enough to see.",
+            "cafe.admit-nerves.label": "Admit you were nervous too.",
+            "scene.cafe_conversation.line.009": "I walked past the door twice. I thought you might have changed your mind.",
+            "scene.cafe_conversation.line.010": "I watched you do it. I thought you were checking the street number.",
+            "scene.cafe_conversation.line.011": "I was hoping that was what it looked like.",
+            "scene.cafe_conversation.line.012": "I was angry you left without saying goodbye. The letter says that, in several inventive ways.",
+            "scene.cafe_conversation.line.013": "Was?",
+            "scene.cafe_conversation.line.014": "I am still deciding about the tense.",
+            "scene.cafe_conversation.line.015": "There are a hundred clever answers. For once, none of them seem useful.",
+            "cafe.read-letter.label": "Ask to read the letter.",
+            "scene.cafe_conversation.line.016": "May I read it? All of it. Even the inventive parts.",
+            "scene.cafe_conversation.line.017": "Especially those. They took work.",
+            "scene.cafe_conversation.line.018": "The paper is soft along the folds. Halfway down, the anger runs out and becomes a list of things she wanted to tell you.",
+            "scene.cafe_conversation.line.019": "I would like to hear the rest of these.",
+            "scene.cafe_conversation.line.020": "You can start by answering your messages.",
+            "cafe.listen.label": "Let her say it in her own words.",
+            "scene.cafe_conversation.line.021": "You can keep the letter. I would rather listen to you now.",
+            "scene.cafe_conversation.line.022": "That version has fewer edits.",
+            "scene.cafe_conversation.line.023": "I can manage a rough draft.",
+            "scene.cafe_conversation.line.024": "Then: I missed you. And I would rather not have to do it again.",
+            "scene.cafe_conversation.line.025": "Thank you for letting me get there slowly.",
+            "scene.cafe_conversation.line.026": "Next time, come through the door on the first try.",
+            "scene.cafe_conversation.line.027": "Next time. I like that.",
+            "scene.cafe_conversation.line.028": "Someone switches off the sign outside. The cups are finally empty.",
+            "cafe.replay.label": "Stay a little longer (replay).",
+            "cafe.return.label": "Return to the showcase."
         }
     },
     "schemaVersion": 2

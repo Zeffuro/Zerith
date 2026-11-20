@@ -32,7 +32,7 @@ describe('manifest loading ownership', () => {
         const state = {
             characters: {}, dirtyFiles: new Set(['/A/data/characters.json', '/A/data/items.json', '/A/data/macros.json', '/A/Game.json', '/A/locales/fr.json', '/A/scenes/intro.json']),
             items: {}, localePaths: { fr: '/A/locales/FR.json' }, locales: {}, macros: {}, manifest: { title: 'Stale' },
-            projectGeneration: 1, projectPath: '/A', sceneNamespaces: { intro: 'Stale' }, scenePaths: { intro: '/A/scenes/Intro.json' }, scenes: { intro: [] },
+            projectGeneration: 1, projectPath: '/A', sceneDocuments: {}, sceneNamespaces: { intro: 'Stale' }, scenePaths: { intro: '/A/scenes/Intro.json' }, scenes: { intro: [] },
         } as unknown as ProjectState;
         const set = vi.fn<ProjectSet>();
         const slice = createProjectManifestSlice(set, () => state);
@@ -47,7 +47,7 @@ describe('manifest loading ownership', () => {
     });
 
     it('does not install a manifest from an older project session after reopening its path', async () => {
-        const state = { dirtyFiles: new Set<string>(), localePaths: {}, locales: {}, projectGeneration: 1, projectPath: '/A', sceneNamespaces: {}, scenePaths: {}, scenes: {} };
+        const state = { dirtyFiles: new Set<string>(), localePaths: {}, locales: {}, projectGeneration: 1, projectPath: '/A', sceneDocuments: {}, sceneNamespaces: {}, scenePaths: {}, scenes: {} };
         const set = vi.fn();
         const slice = createProjectManifestSlice(set, () => state as ProjectState);
         let complete!: (text: string) => void;
@@ -60,7 +60,7 @@ describe('manifest loading ownership', () => {
     });
 
     it('keeps the newest overlapping reload when an earlier read completes last', async () => {
-        const state = { dirtyFiles: new Set<string>(), localePaths: {}, locales: {}, projectGeneration: 1, projectPath: '/A', sceneNamespaces: {}, scenePaths: {}, scenes: {} };
+        const state = { dirtyFiles: new Set<string>(), localePaths: {}, locales: {}, projectGeneration: 1, projectPath: '/A', sceneDocuments: {}, sceneNamespaces: {}, scenePaths: {}, scenes: {} };
         const set = vi.fn();
         const slice = createProjectManifestSlice(set, () => state as ProjectState);
         let complete!: (text: string) => void;
@@ -74,13 +74,42 @@ describe('manifest loading ownership', () => {
         expect(set).toHaveBeenCalledWith(expect.objectContaining({ manifest: { title: 'new revision' } }));
     });
 
+    it('publishes only saved macros and keeps them ahead of an overlapping reload and newer draft', async () => {
+        const path = '/A/data/macros.json';
+        const command = { duration: 1000, text: 'Saved text', type: 'screen_text' };
+        const draft = [{ commands: [{ ...command, text: 'Newer draft' }], name: 'caption' }];
+        const manifest = { macros: '/data/macros.json', title: 'Project' };
+        const state = { dirtyFiles: new Set<string>(), localePaths: {}, locales: {}, macroEntries: draft, macros: {}, manifest,
+            projectGeneration: 1, projectPath: '/A', sceneDocuments: {}, sceneNamespaces: {}, scenePaths: {}, scenes: {} } as unknown as ProjectState;
+        const set = vi.fn<ProjectSet>((update) => {
+            Object.assign(state, typeof update === 'function' ? update(state) : update);
+        });
+        const slice = createProjectManifestSlice(set, () => state);
+        let finishRead!: (text: string) => void;
+        mocks.readTextFile.mockResolvedValueOnce(JSON.stringify(manifest));
+        mocks.readTextFile.mockReturnValueOnce(new Promise(resolve => { finishRead = resolve; }));
+        const reloading = slice.loadManifest();
+        const persisted = JSON.stringify({ $schema: 'zerith/macros', caption: [command] });
+        slice.recordSavedMacros('/A/archive/data/macros.json', persisted);
+        expect(set).not.toHaveBeenCalled();
+        slice.recordSavedMacros('/A/data/./macros.json', persisted);
+        expect(set).toHaveBeenCalledExactlyOnceWith({ macros: { caption: [command] } });
+        const published = state.macros;
+        slice.recordSavedMacros(path, persisted);
+        expect(set).toHaveBeenCalledOnce();
+        finishRead('{}');
+        await expect(reloading).resolves.toBe(true);
+        expect(state.macros).toBe(published);
+        expect(state.macroEntries).toBe(draft);
+    });
+
     it('reloads committed files while retaining models whose source files have unsaved edits', async () => {
         const edited = [{ name: 'unsaved', type: 'label' }];
         const state = {
             characters: { hero: { displayName: 'Unsaved hero' } },
             dirtyFiles: new Set(['/A/data/characters.json', '/A/scenes/intro.json']),
-            localePaths: {}, locales: {}, projectGeneration: 1, projectPath: '/A',
-            sceneNamespaces: { intro: 'edited' }, scenePaths: { intro: '/A/scenes/intro.json' }, scenes: { intro: edited },
+            localePaths: {}, locales: {}, manifest: { characters: '/data/characters.json' }, projectGeneration: 1, projectPath: '/A',
+            sceneDocuments: {}, sceneNamespaces: { intro: 'edited' }, scenePaths: { intro: '/A/scenes/intro.json' }, scenes: { intro: edited },
         };
         const set = vi.fn();
         const slice = createProjectManifestSlice(set, () => state as unknown as ProjectState);
@@ -103,7 +132,7 @@ describe('manifest loading ownership', () => {
             localization: { defaultLocale: 'fr', locales: { fr: locale } },
             macros: storage === 'file' ? '/data/macros.json' : macros,
         };
-        const state = { dirtyFiles: new Set<string>(), localePaths: {}, locales: {}, macros: {}, projectGeneration: 1, projectPath: '/A', sceneNamespaces: {}, scenePaths: {}, scenes: {} } as unknown as ProjectState;
+        const state = { dirtyFiles: new Set<string>(), localePaths: {}, locales: {}, macros: {}, projectGeneration: 1, projectPath: '/A', sceneDocuments: {}, sceneNamespaces: {}, scenePaths: {}, scenes: {} } as unknown as ProjectState;
         const set = vi.fn<ProjectSet>((update) => {
             Object.assign(state, typeof update === 'function' ? update(state) : update);
         });

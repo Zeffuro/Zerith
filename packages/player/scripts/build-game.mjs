@@ -9,6 +9,7 @@ import { zipSync } from 'fflate';
 import { build } from 'vite';
 
 import { writeCompiledContentManifest } from './content-compiler.mjs';
+import { assertExportPaths, copyProjectPublicFiles } from './export-paths.mjs';
 
 function parseArgs(argv) {
     let base;
@@ -164,17 +165,22 @@ async function run() {
     const zipPath = toAbsolutePath(args.zipFile, invocationRoot)
         ?? `${outputPath}.zip`;
 
+    assertExportPaths(gamePath, outputPath, args.zip ? zipPath : undefined);
+
     process.env.ZERITH_GAME_DIR = gamePath;
     process.env.ZERITH_OUT_DIR = outputPath;
     process.env.ZERITH_BASE = base;
+    process.env.ZERITH_COPY_PROJECT = 'cli';
 
     await build({
         configFile: path.resolve(packageRoot, 'vite.config.ts'),
         mode: 'production',
     });
 
-    const { artifactPath, compiled } = writeCompiledContentManifest(gamePath, outputPath, {
+    const projectFiles = copyProjectPublicFiles(gamePath, outputPath);
+    const { artifactPath, compiled } = writeCompiledContentManifest(outputPath, outputPath, {
         cachePolicy: args.cachePolicy ?? 'hashed',
+        projectFiles,
     });
 
     process.stdout.write(`Built game from ${gamePath} to ${outputPath} (base: ${base})\n`);

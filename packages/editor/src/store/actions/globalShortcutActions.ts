@@ -50,6 +50,7 @@ export type GlobalShortcutAction =
     | 'zoomOut'
     | 'zoomReset';
 
+const READONLY_SOURCE_ACTIONS = new Set<GlobalShortcutAction>(['duplicate', 'moveSelectionDown', 'moveSelectionUp', 'pasteSelection', 'redo', 'requestDelete', 'save', 'undo']);
 const UI_SCALE_DEFAULT = 1;
 const UI_SCALE_MAX = 1.5;
 const UI_SCALE_MIN = 0.8;
@@ -66,6 +67,7 @@ type MacroClipboardPayload = {
 };
 
 export async function executeGlobalShortcutAction(action: GlobalShortcutAction): Promise<boolean> {
+    if (useWorkbenchStore.getState().activeTab()?.kind === 'narrativeSource' && READONLY_SOURCE_ACTIONS.has(action)) return true;
     switch (action) {
         case 'audiosheetSetLeftBoundary': {
             return dispatchAudiosheetShortcutIfActive('setLeftBoundary');

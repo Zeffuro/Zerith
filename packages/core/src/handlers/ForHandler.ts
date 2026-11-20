@@ -1,5 +1,8 @@
 import type { IFlowManager } from '../interfaces/managers';
-import type { BaseCommand, CommandHandler } from '../types';
+import type { BaseCommand, CommandHandler, CommandProvenance, ExecutionContext } from '../types';
+
+import { childProvenance, generatedProvenance, loopIterations } from '../runtime/commandProvenance';
+import { planForLoop } from '../utils/forLoopPlan';
 
 export interface ForCommand extends BaseCommand {
     body?: BaseCommand[];
@@ -19,17 +22,14 @@ export class ForHandler implements CommandHandler<ForCommand> {
         this.flow = flow;
     }
 
-    execute = (command: ForCommand) => {
+    execute = (command: ForCommand, context?: ExecutionContext) => {
         const iterator = command.iterator ?? 'i';
-        const from = Number(command.from ?? 0);
-        const to = Number(command.to ?? 0);
-        let step = Number(command.step ?? 1);
         const body = Array.isArray(command.body) ? command.body : [];
+        const { from, iterations, step } = planForLoop(command, body.length);
         const commands: BaseCommand[] = [];
-
-        if (!Number.isFinite(step) || step === 0) step = 1;
-
-        const appendIteration = (value: number) => {
+        const provenance: CommandProvenance[] = [];
+        let value = from;
+        for (let iteration = 0; iteration < iterations; iteration++) {
             commands.push(
                 {
                     key: iterator,
@@ -38,18 +38,14 @@ export class ForHandler implements CommandHandler<ForCommand> {
                 },
                 ...body,
             );
-        };
-
-        if (step > 0) {
-            for (let index = from; index <= to; index += step) {
-                appendIteration(index);
+            if (context) {
+                const iterations = loopIterations(context, iteration, value);
+                provenance.push(generatedProvenance(context, 'for-iterator', iterations), ...body.map((_command, index) => childProvenance(context, ['body'], index, iterations)));
             }
-        } else {
-            for (let index = from; index >= to; index += step) {
-                appendIteration(index);
-            }
+            value += step;
         }
 
-        this.flow.injectCommands(commands);
+        if (context) this.flow.injectCommands(commands, { entries: provenance, owner: context });
+        else this.flow.injectCommands(commands);
     };
 }

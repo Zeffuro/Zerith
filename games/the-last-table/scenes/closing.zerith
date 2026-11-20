@@ -1,0 +1,37 @@
+scene closing
+namespace scene.closing
+
+command { "type": "background", "assetUrl": "/assets/bg/cafe-evening.webp" }
+command { "type": "bgm", "action": "play", "assetUrl": "/assets/bgm/studio-loop.wav", "loop": true }
+call opening_title
+command { "type": "sprite", "action": "show", "id": "john", "pose": "neutral" }
+command { "type": "sprite", "action": "show", "id": "lyn", "pose": "worried" }
+
+: "At ten, the café belonged to the people who stayed to stack the chairs." [lineId="opening"]
+lyn: "Ready?" [lineId="lyn.ready"]
+john: "I thought we were just here to turn out the lights." [lineId="lights"]
+lyn: "We are. I’m trying to decide what to do with the blue book." [lineId="book"]
+: "The cover had gone soft at the corners. Inside were recipes, phone numbers, and a map someone had drawn for a stranger in the rain." [lineId="pages"]
+john: "You could take it. You were the one who put it here." [lineId="take-it"]
+lyn: "I put down a blank book. The rest of it belongs to everyone who wrote in it." [lineId="belongs"]
+
+choice [id="book.destination"]:
+  - "Leave it on the last table" [id="leave", labelId="leave.label"]:
+    command { "type": "sprite", "action": "pose", "id": "lyn", "pose": "smile" }
+    lyn: "Tomorrow, someone will find it before they find the menu." [lineId="leave.tomorrow"]
+    john: "The new owner said she’s keeping this table. It's the only one that doesn't wobble." [lineId="leave.table"]
+    : "Lyn set the book beside the sugar jar, open to the first clean page." [lineId="leave.page"]
+  - "Take it to the station" [id="station", labelId="station.label"]:
+    command { "type": "sprite", "action": "pose", "id": "john", "pose": "smile" }
+    john: "We can catch the last train if we leave now." [lineId="station.train"]
+    lyn: "There's a shelf by the ticket window. I used to leave my paperbacks there." [lineId="station.shelf"]
+    : "Lyn tucked the book under her arm. From between two pages, a corner of the map stuck out like a ticket." [lineId="station.map"]
+
+john: "Ready?" [lineId="john.ready"]
+command { "type": "sprite", "action": "pose", "id": "lyn", "pose": "neutral" }
+lyn: "Give me a second. I want to remember what it sounds like when the fridge stops." [lineId="listen"]
+command { "type": "bgm", "action": "stop" }
+command { "type": "sprite", "action": "hide", "id": "john" }
+command { "type": "sprite", "action": "hide", "id": "lyn" }
+call nightfall
+: "Outside, John held the door while Lyn turned the key. Neither of them pulled away until they heard the lock catch." [lineId="close"]

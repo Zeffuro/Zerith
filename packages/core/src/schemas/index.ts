@@ -2,6 +2,11 @@ import { z } from 'zod';
 
 import type { BaseCommand } from '../types';
 
+import { readVoiceConvention } from '../source/voiceConvention';
+import { MAX_VISUAL_DESCRIPTION_LENGTH } from '../types/Accessibility';
+import { MAX_DIALOGUE_CUE_OFFSET_MS, MAX_DIALOGUE_CUES } from '../types/DialoguePresentation';
+import { ownAuthoringRecord } from './authoringContainers';
+import { normalizeAuthoringScript, parseAuthoringSceneEnvelope, parseStrictBuiltInScript } from './authoringNormalization';
 import {
     type ContentSchemaVersion,
     ContentSchemaVersionSchema,
@@ -9,18 +14,29 @@ import {
     LEGACY_CONTENT_SCHEMA_VERSION,
 } from './contentVersionSchemas';
 import { LocalizationConfigSchema } from './localizationSchemas';
+import { ReadAnalyticsConfigSchema } from './readAnalyticsSchemas';
 
 export * from './contentMigration';
 export * from './contentVersionSchemas';
 export { parseAudiosheetDescriptor, parseSheetDescriptor, parseSpritesheetDescriptor } from './descriptorSchemas';
 export * from './engineConfigSchemas';
 export * from './localizationSchemas';
+export * from './readAnalyticsSchemas';
 
 const NonEmptyStringSchema = z.string().trim().min(1);
+const VisualDescriptionSchema = z.string().refine(value => value.length <= MAX_VISUAL_DESCRIPTION_LENGTH,
+    `Use at most ${MAX_VISUAL_DESCRIPTION_LENGTH} characters for the alternative description.`).optional();
 
 export const BaseCommandSchema = z.object({
     type: z.string(),
 }).catchall(z.unknown());
+
+export const VoiceMatchingSchema = z.unknown().transform((value, context) => {
+    const convention = readVoiceConvention(value);
+    if (convention) return convention;
+    context.addIssue({ code: 'custom', message: 'Expected a portable relative directory and a bare file extension.' });
+    return z.NEVER;
+});
 
 export const GameManifestSchema = z.looseObject({
     $schema: z.string().optional(),
@@ -30,45 +46,25 @@ export const GameManifestSchema = z.looseObject({
     items: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
     license: z.string().optional(),
     localization: z.lazy(() => LocalizationConfigSchema).optional(),
-    macros: z.union([z.string(), z.record(z.string(), z.array(z.lazy(() => CommandSchema)))]).optional(),
-    scenes: z.record(z.string(), z.union([
+    macros: z.union([z.string(), ownAuthoringRecord(z.lazy(() => InlineBuiltInScriptSchema))]).optional(),
+    readAnalytics: ReadAnalyticsConfigSchema.optional(),
+    scenes: ownAuthoringRecord(z.union([
         z.string(),
-        z.array(z.lazy(() => CommandSchema)),
-        z.lazy(() => SceneFileEnvelopeSchema),
+        z.lazy(() => InlineBuiltInScriptSchema),
+        z.lazy(() => InlineSceneEnvelopeSchema),
     ])).optional(),
     schemaVersion: ContentSchemaVersionSchema.optional(),
     startScene: z.string().optional(),
     title: z.string().optional(),
     variables: z.record(z.string(), z.unknown()).optional(),
     version: z.string().optional(),
-});
-
-/* Dialogue */
-
-export const DialogueCommandSchema = z.object({
-    autoAdvanceProfile: NonEmptyStringSchema.optional(),
-    backlogVisibility: z.enum(['hide', 'show']).optional(),
-    expressionRef: NonEmptyStringSchema.optional(),
-    instant: z.boolean().optional(),
-    lineId: NonEmptyStringSchema.optional(),
-    portraitSide: z.enum(['left', 'right']).optional(),
-    speaker: z.string(),
-    tags: z.array(NonEmptyStringSchema).optional(),
-    text: z.string(),
-    type: z.literal('dialogue'),
-    voice: z.union([
-        NonEmptyStringSchema,
-        z.looseObject({
-            assetUrl: NonEmptyStringSchema,
-            cue: NonEmptyStringSchema.optional(),
-            volume: z.number().optional(),
-        }),
-    ]).optional(),
+    voiceMatching: VoiceMatchingSchema.optional(),
 });
 
 /* Background */
 
 export const BackgroundCommandSchema = z.object({
+    altText: VisualDescriptionSchema,
     assetUrl: z.string(),
     type: z.literal('background'),
 });
@@ -102,6 +98,7 @@ export const TransitionCommandSchema = z.object({
 /* Scene Change */
 
 export const SceneChangeCommandSchema = z.object({
+    altText: VisualDescriptionSchema,
     assetUrl: z.string(),
     duration: z.number().optional(),
     type: z.literal('scene_change'),
@@ -240,6 +237,7 @@ export const CallCommandSchema = z.object({
 
 export const SpriteCommandSchema = z.object({
     action: z.enum(['show', 'hide', 'move', 'pose', 'animate']),
+    altText: VisualDescriptionSchema,
     anchorX: z.number().optional(),
     anchorY: z.number().optional(),
     animation: z.string().optional(),
@@ -270,6 +268,63 @@ export const FlashCommandSchema = z.object({
     duration: z.number().optional(),
     type: z.literal('flash'),
     wait: z.boolean().optional(),
+});
+
+export const CameraCommandSchema = z.object({
+    duration: z.number().min(0).max(60_000).optional(),
+    hold: z.number().min(0).max(60_000).optional(),
+    motion: z.enum(['ease', 'linear']).optional(),
+    type: z.literal('camera'),
+    xRatio: z.number().min(0).max(1).optional(),
+    yRatio: z.number().min(0).max(1).optional(),
+    zoom: z.number().min(1).max(8).optional(),
+});
+
+export const ScreenTextCommandSchema = z.object({
+    duration: z.number().min(1).max(60_000).optional(),
+    style: z.enum(['card', 'title', 'caption']).optional(),
+    text: z.string().refine(text => text.trim().length > 0, 'Screen text cannot be blank.'),
+    type: z.literal('screen_text'),
+});
+
+const cueDuration = z.number().min(0).max(60_000).optional();
+
+export const DialoguePresentationSchema = z.looseObject({
+    cues: z.array(z.looseObject({
+        at: z.number().int().min(0).max(MAX_DIALOGUE_CUE_OFFSET_MS),
+        effect: z.discriminatedUnion('type', [
+            CameraCommandSchema.loose(),
+            FlashCommandSchema.extend({ duration: cueDuration }).loose(),
+            SfxCommandSchema.extend({ assetUrl: NonEmptyStringSchema, volume: z.number().min(0).max(1).optional() }).loose(),
+            ShakeCommandSchema.extend({ duration: cueDuration, intensity: z.number().min(0).max(100).optional() }).loose(),
+        ]),
+    })).max(MAX_DIALOGUE_CUES).optional(),
+    endPose: NonEmptyStringSchema.optional(),
+    startPose: NonEmptyStringSchema.optional(),
+    talkAnimation: z.union([z.literal(false), NonEmptyStringSchema]).optional(),
+});
+
+export const DialogueCommandSchema = z.object({
+    autoAdvanceProfile: NonEmptyStringSchema.optional(),
+    backlogVisibility: z.enum(['hide', 'show']).optional(),
+    expressionRef: NonEmptyStringSchema.optional(),
+    instant: z.boolean().optional(),
+    lineId: NonEmptyStringSchema.optional(),
+    portraitSide: z.enum(['left', 'right']).optional(),
+    presentation: DialoguePresentationSchema.optional(),
+    speaker: z.string(),
+    tags: z.array(NonEmptyStringSchema).optional(),
+    text: z.string(),
+    type: z.literal('dialogue'),
+    voice: z.union([
+        NonEmptyStringSchema,
+        z.looseObject({
+            assetUrl: NonEmptyStringSchema,
+            cue: NonEmptyStringSchema.optional(),
+            onAdvance: z.enum(['continue', 'stop']).optional(),
+            volume: z.number().optional(),
+        }),
+    ]).optional(),
 });
 
 /* Weather */
@@ -336,6 +391,8 @@ const BuiltInCommandSchemas = [
     CallCommandSchema,
     SpriteCommandSchema,
     FlashCommandSchema,
+    CameraCommandSchema,
+    ScreenTextCommandSchema,
     WeatherCommandSchema,
     ItemCommandSchema,
 ] as const;
@@ -347,6 +404,7 @@ const BuiltInCommandSchemaRegistry: Record<string, z.ZodType> = {
     bgm: BgmCommandSchema,
     block: BlockCommandSchema,
     call: CallCommandSchema,
+    camera: CameraCommandSchema,
     choice: ChoiceCommandSchema,
     dialogue: DialogueCommandSchema,
     flash: FlashCommandSchema,
@@ -357,6 +415,7 @@ const BuiltInCommandSchemaRegistry: Record<string, z.ZodType> = {
     jump: JumpCommandSchema,
     label: LabelCommandSchema,
     scene_change: SceneChangeCommandSchema,
+    screen_text: ScreenTextCommandSchema,
     set: SetCommandSchema,
     sfx: SfxCommandSchema,
     shake: ShakeCommandSchema,
@@ -371,16 +430,33 @@ type DiscriminatedOption = z.ZodObject<{ type: z.ZodLiteral<string>; } & z.ZodRa
 
 class SchemaRegistrySingleton {
     public readonly schemas: Record<string, z.ZodType>;
+    public get revision(): number {
+        return this.schemaRevision;
+    }
+
+    private schemaRevision = 0;
 
     constructor(initialSchemas: Record<string, z.ZodType>) {
-        this.schemas = { ...initialSchemas };
+        this.schemas = new Proxy({ ...initialSchemas }, {
+            defineProperty: (target, key, descriptor) => {
+                const changed = Reflect.defineProperty(target, key, descriptor);
+                if (changed) this.schemaRevision++;
+                return changed;
+            },
+            deleteProperty: (target, key) => {
+                const present = Object.hasOwn(target, key);
+                const changed = Reflect.deleteProperty(target, key);
+                if (changed && present) this.schemaRevision++;
+                return changed;
+            },
+        });
     }
 
     /**
      * Returns a schema by command type when registered.
      */
     public get(type: string): undefined | z.ZodType {
-        return this.schemas[type];
+        return Object.hasOwn(this.schemas, type) ? this.schemas[type] : undefined;
     }
 
     public getCommandSchema(): z.ZodType {
@@ -417,7 +493,7 @@ class SchemaRegistrySingleton {
      * Registers or replaces a schema for a command type.
      */
     public register(type: string, schema: z.ZodType): void {
-        this.schemas[type] = schema;
+        Object.defineProperty(this.schemas, type, { configurable: true, enumerable: true, value: schema, writable: true });
     }
 }
 
@@ -461,13 +537,13 @@ export function parseSceneFile(value: unknown, options: { sceneName?: string } =
         };
     }
 
-    const parsed = SceneFileEnvelopeSchema.safeParse(value);
+    const parsed = parseAuthoringSceneEnvelope(value, SceneFileEnvelopeSchema);
     if (!parsed.success) {
         const label = options.sceneName ? ` "${options.sceneName}"` : '';
         throw new TypeError(`Invalid scene${label}: expected a command array or a scene object with a commands array.`);
     }
 
-    const { commands, ...metadata } = parsed.data;
+    const { commands, ...metadata } = parsed.data as SceneFileEnvelope;
 
     return {
         commands: validateScript(commands),
@@ -476,18 +552,31 @@ export function parseSceneFile(value: unknown, options: { sceneName?: string } =
     };
 }
 
-/**
- * Validates an entire script array. Returns parsed commands or throws.
- */
+/** Normalizes authoring data; invalid commands warn and retain their original object. */
 export function validateScript(script: unknown[]): BaseCommand[] {
-    const commandSchema = SchemaRegistry.getCommandSchema();
-    return script.map((cmd, index) => {
-        const result = commandSchema.safeParse(cmd);
-        if (!result.success) {
-            console.warn(`[Schema] Invalid command at index ${index}:`, result.error.issues);
-            return cmd as BaseCommand;
-        }
-        return result.data as BaseCommand;
+    return normalizeAuthoringScript(script, {
+        base: BaseCommandSchema, builtins: new Map(Object.entries(BuiltInCommandSchemaRegistry)), condition: ConditionSchema,
+        option: ChoiceOptionSchema, registry: new Map(Object.entries(SchemaRegistry.schemas)),
     });
 }
 
+const InlineBuiltInScriptSchema = z.unknown().transform((value, context) => {
+    if (!Array.isArray(value)) { context.addIssue({ code: 'custom', message: 'Expected a command array.' }); return z.NEVER; }
+    const result = parseStrictBuiltInScript(value, {
+        base: BaseCommandSchema, builtins: new Map(Object.entries(BuiltInCommandSchemaRegistry)), condition: ConditionSchema,
+        option: ChoiceOptionSchema, registry: new Map(Object.entries(BuiltInCommandSchemaRegistry)),
+    });
+    if (!result.success) {
+        for (const issue of result.error.issues) context.addIssue({ code: 'custom', message: issue.message, path: issue.path });
+        return z.NEVER;
+    }
+    return result.data as BaseCommand[];
+});
+const InlineSceneEnvelopeSchema = z.unknown().transform((value, context) => {
+    const result = parseAuthoringSceneEnvelope(value, SceneFileEnvelopeSchema);
+    if (!result.success) {
+        for (const issue of result.error.issues) context.addIssue({ code: 'custom', message: issue.message, path: issue.path });
+        return z.NEVER;
+    }
+    return result.data as SceneFileEnvelope;
+});

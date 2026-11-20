@@ -5,9 +5,11 @@ import type { GlobalSearchMatch, GlobalSearchProjectData } from '../../services/
 
 import { searchProjectContent } from '../../services/globalSearch';
 import { openProjectEntry } from '../../services/openProjectEntry';
+import { currentSceneDocumentErrors } from '../../services/sceneDocuments/authority';
 import { useProjectStore } from '../../store/storeBootstrap';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { useWorkbenchStore } from '../../store/useWorkbenchStore';
 import { editorTheme as t } from '../../theme/editorTheme';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { GlobalSearchInputBar } from './GlobalSearchInputBar';
@@ -33,6 +35,9 @@ export function GlobalSearchContent({
     const characters = useProjectStore((state) => state.characters);
     const items = useProjectStore((state) => state.items);
     const manifest = useProjectStore((state) => state.manifest);
+    useProjectStore(state => state.sceneDocuments);
+    useWorkbenchStore(state => state.tabs);
+    const sourceError = currentSceneDocumentErrors().join('\n');
 
     const [query, setQuery] = useState('');
     const [caseSensitive, setCaseSensitive] = useState(false);
@@ -67,8 +72,8 @@ export function GlobalSearchContent({
         }
     }, [trimmedQuery, useRegex]);
     const results = useMemo(
-        () => searchProjectContent(query, projectData, { caseSensitive, regex: useRegex }),
-        [caseSensitive, projectData, query, useRegex],
+        () => sourceError ? [] : searchProjectContent(query, projectData, { caseSensitive, regex: useRegex }),
+        [caseSensitive, projectData, query, sourceError, useRegex],
     );
     const replacement = useSearchReplacement({ matches: results, projectData, query, replacement: replaceText, textOptions: { caseSensitive, regex: useRegex } });
     const hasReplaceDraft = replaceText.length > 0;
@@ -201,8 +206,9 @@ export function GlobalSearchContent({
             <div style={{ color: t.text.faint, fontSize: `${11 * uiScale}px` }}>
                 Replaceable hits: {replaceableResults.length} - Preview replacements: {hasReplaceDraft ? replacePreview.size : 0}
             </div>
-            {!query.trim() && <div style={{ color: t.text.faint, fontStyle: 'italic' }}>Type to search across project content.</div>}
-            {trimmedQuery && results.length === 0 && <div style={{ color: t.text.faint, fontStyle: 'italic' }}>No matches found.</div>}
+            {sourceError && <div role="status" style={{ color: t.accent.red, whiteSpace: 'pre-wrap' }}>Scene source is not ready for searching.{'\n'}{sourceError}</div>}
+            {!sourceError && !query.trim() && <div style={{ color: t.text.faint, fontStyle: 'italic' }}>Type to search across project content.</div>}
+            {!sourceError && trimmedQuery && results.length === 0 && <div style={{ color: t.text.faint, fontStyle: 'italic' }}>No matches found.</div>}
             <GlobalSearchResults
                 activeResultIndex={normalizedActiveResultIndex}
                 onResultButtonReference={(index, element) => {

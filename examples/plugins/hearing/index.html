@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>The Hall Key Hearing</title>
+        <link rel="stylesheet" href="./hearing.css">
+    </head>
+    <body>
+        <main>
+            <header>
+                <h1>The Hall Key Hearing</h1>
+                <p>The hall key is missing before the evening class. The committee needs to establish when it was returned before it can decide where to look.</p>
+            </header>
+            <canvas id="game-canvas" width="320" height="180" hidden></canvas>
+            <div class="hearing">
+                <fieldset id="evidence-controls" disabled>
+                    <legend>Investigate</legend>
+                    <div class="controls">
+                        <button id="observe-visitor-sheet" type="button">Inspect visitor sheet</button>
+                        <button id="observe-key-log" type="button">Inspect signed key log</button>
+                    </div>
+                    <h2>Observations</h2>
+                    <ul id="observations"><li>No evidence inspected yet.</li></ul>
+                </fieldset>
+                <fieldset id="statement-controls" disabled>
+                    <legend>Take testimony</legend>
+                    <button id="record" type="button">Hear Rowan</button>
+                    <h2>Recorded statement</h2>
+                    <p id="testimony">No testimony recorded yet.</p>
+                </fieldset>
+                <fieldset id="challenge-controls" disabled>
+                    <legend>Check a challenge</legend>
+                    <label for="evidence">Evidence to present</label>
+                    <div class="controls">
+                        <select id="evidence">
+                            <option value="visitor-sheet">Visitor sheet</option>
+                            <option value="key-log">Signed key log</option>
+                        </select>
+                        <button id="challenge" type="button">Check against Rowan’s statement</button>
+                    </div>
+                </fieldset>
+            </div>
+            <p id="result" role="status" tabindex="-1">Loading hearing…</p>
+            <footer class="controls">
+                <button id="reset" type="button" disabled>Restart hearing</button>
+                <button id="deactivate" type="button" disabled>Deactivate plugin</button>
+            </footer>
+        </main>
+        <script type="module" src="./host.mjs"></script>
+    </body>
+</html>

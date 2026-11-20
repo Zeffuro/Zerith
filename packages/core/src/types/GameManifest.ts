@@ -1,7 +1,9 @@
+import type { VoiceConvention } from '../source/voiceConvention';
 import type { CharacterDefinition } from './Character';
 import type { BaseCommand } from './Commands';
 import type { ItemManifestEntry } from './Item';
 import type { LocalizationConfig } from './Localization';
+import type { ReadAnalyticsConfig } from './ReadAnalytics';
 
 export interface GameManifest {
     $schema?: string;
@@ -13,12 +15,14 @@ export interface GameManifest {
     license?: string;
     localization?: LocalizationConfig;
     macros?: Record<string, BaseCommand[]> | string;
+    readAnalytics?: ReadAnalyticsConfig;
     scenes?: Record<string, BaseCommand[] | SceneFile | string>;
     schemaVersion?: 1 | 2;
     startScene?: string;
     title?: string;
     variables?: Record<string, unknown>;
     version?: string;
+    voiceMatching?: VoiceConvention;
 }
 
 export interface SceneFile {

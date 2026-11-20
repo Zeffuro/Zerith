@@ -8,7 +8,7 @@ import { DEFAULT_TYPEWRITER_SPEED_MS, type DialogueHandler, MAX_TYPEWRITER_SPEED
 import { createButton, createPanelTitle, createSlider, createToggle, registerFocusableButton } from './UIComponents';
 
 const TEXT_SIZE_MIN = 14;
-const TEXT_SIZE_MAX = 40;
+const TEXT_SIZE_MAX = 72;
 const SLIDER_STEP = 0.05;
 const SETTINGS_ROW_SPACING = 56;
 
@@ -17,13 +17,16 @@ export class SettingsPanel implements MenuPanel {
     public label = 'Settings';
     private readonly audio: IAudioManager;
     private readonly dialogueHandler: DialogueHandler;
+    private readonly setTextSize: (size: number) => void;
 
     constructor(
         audio: IAudioManager,
         dialogueHandler: DialogueHandler,
+        setTextSize: (size: number) => void = size => dialogueHandler.setTextSize(size),
     ) {
         this.audio = audio;
         this.dialogueHandler = dialogueHandler;
+        this.setTextSize = setTextSize;
     }
 
     build(deps: PanelBuildDeps) {
@@ -127,10 +130,7 @@ export class SettingsPanel implements MenuPanel {
         yPos += spacing;
         const fontSizeSlider = createSlider(theme, cfg, display.width, {
             label: 'Text Size',
-            onChange: (v) => {
-                theme.fontSize = sliderValueToTextSize(v);
-                this.dialogueHandler.reset?.();
-            },
+            onChange: (v) => this.setTextSize(sliderValueToTextSize(v)),
             value: textSizeToSliderValue(theme.fontSize),
         });
         fontSizeSlider.container.position.set(contentStartX, yPos);

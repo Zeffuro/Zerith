@@ -1,6 +1,6 @@
-import type { LocaleBundle } from '@zeffuro/zerith-core';
+import type { LocaleBundle, LocaleResourceProfile } from '@zeffuro/zerith-core';
 
-import { GameManifestSchema, LocaleBundleSchema } from '@zeffuro/zerith-core/schemas';
+import { GameManifestSchema, LocaleBundleSchema, LocaleResourceProfileSchema, LocalizationConfigSchema } from '@zeffuro/zerith-core/schemas';
 
 import type { WorkbenchTab } from '../store/useWorkbenchStore';
 
@@ -11,10 +11,14 @@ import { makeTabId, useWorkbenchStore } from '../store/useWorkbenchStore';
 import { canonicalPathForComparison } from '../utils/pathComparison';
 import { isRecord } from '../utils/typeGuards';
 import { fsMkdir, fsReadTextFile, fsWriteTextFile } from './fs';
-import { validateLocalizationFileSnapshot } from './localizationFileSnapshot';
+import { isProjectManifestPath, validateLocalizationFileSnapshot } from './localizationFileSnapshot';
+import { ownLocalizationValue, setOwnLocalizationValue } from './localizationRecords';
+import { saveProjectDataFile } from './saveProjectDataFile';
 import { saveWorkbenchTextFile } from './saveWorkbenchFile';
 
-export async function createLocalizationLocale(locale: string, candidate: LocaleBundle): Promise<void> {
+export type LocalizationLocaleCreationOptions = { isCurrent?: () => boolean; preserveDefault?: boolean };
+
+export async function createLocalizationLocale(locale: string, candidate: LocaleBundle, options: LocalizationLocaleCreationOptions = {}): Promise<void> {
     const owner = session();
     if (!locale.trim() || locale !== locale.trim()) throw new Error('Enter a locale without surrounding spaces.');
     const bundle = LocaleBundleSchema.parse(candidate);
@@ -31,8 +35,10 @@ export async function createLocalizationLocale(locale: string, candidate: Locale
     const relativePath = getLocaleManifestPath(locale);
     const path = resolveProjectFilePath(owner.path, relativePath);
     assertAvailableLocale(locale, path, configured, owner.path);
-    const isCurrent = () => owner.isCurrent() && manifestUnchanged(manifestPath, manifestTab);
+    const isCurrent = () => owner.isCurrent() && options.isCurrent?.() !== false && owner.isCurrent() && manifestUnchanged(manifestPath, manifestTab);
     const check = () => {
+        owner.check();
+        if (options.isCurrent?.() === false) throw new Error('Localization source changed before creating the locale.');
         owner.check();
         if (!manifestUnchanged(manifestPath, manifestTab)) throw new Error('Manifest has unsaved or newer edits. Save it before adding a locale.');
         assertAvailableLocale(locale, path, configured, owner.path);
@@ -43,7 +49,8 @@ export async function createLocalizationLocale(locale: string, candidate: Locale
     await fsWriteTextFile(path, JSON.stringify(bundle, undefined, 4), { createOnly: true }, isCurrent);
     try {
         check();
-        manifest.localization = { ...localization, defaultLocale: typeof localization.defaultLocale === 'string' ? localization.defaultLocale : locale, locales: { ...configured, [locale]: relativePath } };
+        const defaultLocale = typeof localization.defaultLocale === 'string' ? localization.defaultLocale : (options.preserveDefault ? undefined : locale);
+        manifest.localization = { ...localization, ...(defaultLocale === undefined ? {} : { defaultLocale }), locales: { ...configured, [locale]: relativePath } };
         const text = JSON.stringify(manifest, undefined, 4);
         await fsWriteTextFile(manifestPath, text, { expectedContent: baseline }, isCurrent);
         owner.check();
@@ -58,6 +65,7 @@ export async function createLocalizationLocale(locale: string, candidate: Locale
 }
 
 export function editLocalizationDraft(locale: string, transform: (bundle: LocaleBundle) => LocaleBundle): void {
+    const owner = session();
     const tab = getLocalizationDraftTab(locale);
     if (!tab) throw new Error('Locale is still loading. Try editing again when it is ready.');
     validateTab(tab, locale);
@@ -68,12 +76,14 @@ export function editLocalizationDraft(locale: string, transform: (bundle: Locale
     const next = isInline(locale) ? replaceInlineBundle(tab.textContent!, locale, nextBundle) : (reverted ? saved : bundle);
     const unchanged = equivalent(next, saved);
     const text = unchanged ? tab.savedTextContent! : JSON.stringify(next, undefined, 4);
+    owner.check();
+    if (getLocalizationDraftTab(locale) !== tab) throw new Error('Locale editor changed while preparing this edit. Review the current draft.');
     useWorkbenchStore.getState().updateTabContent(tab.id, text, { markDirty: !unchanged });
 }
 
 export function getLocalizationDraftBundle(locale: string): LocaleBundle | undefined {
     const tab = getLocalizationDraftTab(locale);
-    return tab ? bundleFromText(tab.textContent, locale) : useProjectStore.getState().locales[locale];
+    return tab ? bundleFromText(tab.textContent, locale) : ownLocalizationValue(useProjectStore.getState().locales, locale);
 }
 
 export function getLocalizationDraftTab(locale: string): undefined | WorkbenchTab {
@@ -83,7 +93,7 @@ export function getLocalizationDraftTab(locale: string): undefined | WorkbenchTa
 
 export function getLocalizationSavedBundle(locale: string): LocaleBundle | undefined {
     const tab = getLocalizationDraftTab(locale);
-    return tab ? bundleFromText(tab.savedTextContent, locale) : useProjectStore.getState().locales[locale];
+    return tab ? bundleFromText(tab.savedTextContent, locale) : ownLocalizationValue(useProjectStore.getState().locales, locale);
 }
 
 export async function prepareLocalizationDraft(locale: string): Promise<WorkbenchTab> {
@@ -108,18 +118,26 @@ export async function prepareLocalizationDraft(locale: string): Promise<Workbenc
     return tab;
 }
 
-export async function saveLocalizationDraft(locale: string): Promise<void> {
+export async function saveLocalizationDraft(locale: string, isSourceCurrent: () => boolean = () => true): Promise<void> {
     const owner = session();
     const tab = await prepareLocalizationDraft(locale);
     owner.check();
-    await saveLocalizationFileDraft(tab.path);
+    await saveLocalizationFileDraft(tab.path, isSourceCurrent);
 }
 
-export async function saveLocalizationFileDraft(path: string): Promise<void> {
+export async function saveLocalizationFileDraft(path: string, isSourceCurrent: () => boolean = () => true): Promise<void> {
     const owner = session();
     const tab = findBackingTab(path);
     if (!tab || tab.textContent === undefined || tab.savedTextContent === undefined) throw new Error('Localization file has no editor snapshot. Reopen it before saving.');
     if (!tab.dirty) return;
+    if (!isSourceCurrent()) throw new Error('Localization source changed before saving. Review the current draft.');
+    if (isProjectManifestPath(tab.path, owner.path)) {
+        const saved = await saveProjectDataFile(useProjectStore.getState, tab, { isSourceCurrent });
+        owner.check();
+        if (!isSourceCurrent()) throw new Error('Localization source changed while saving. Review the file before continuing.');
+        if (!saved) throw new Error('Earlier revision saved. Newer edits remain unsaved.');
+        return;
+    }
     const text = tab.textContent;
     validateLocalizationFileSnapshot(tab.path, text, useProjectStore.getState());
     let removed = false;
@@ -127,7 +145,7 @@ export async function saveLocalizationFileDraft(path: string): Promise<void> {
         if (!state.tabs.some(entry => entry.id === tab.id && entry.path === tab.path)) removed = true;
     });
     const isCurrent = () => {
-        if (removed || !owner.isCurrent()) return false;
+        if (removed || !owner.isCurrent() || !isSourceCurrent()) return false;
         try {
             const current = findBackingTab(tab.path);
             return current?.id === tab.id && current.savedTextContent === tab.savedTextContent;
@@ -136,6 +154,7 @@ export async function saveLocalizationFileDraft(path: string): Promise<void> {
     try {
         await saveWorkbenchTextFile(tab.path, text, isCurrent);
         owner.check();
+        if (!isSourceCurrent()) throw new Error('Localization source changed while saving. Review the file before continuing.');
         const current = findBackingTab(tab.path);
         if (!current || current.id !== tab.id || current.textContent !== text || current.savedTextContent !== text) {
             throw new Error('Earlier revision saved. Newer edits remain unsaved.');
@@ -147,15 +166,65 @@ export async function saveLocalizationFileDraft(path: string): Promise<void> {
     }
 }
 
+export async function saveLocalizationResources(
+    locale: string,
+    baseline: LocaleResourceProfile | undefined,
+    next: LocaleResourceProfile,
+    isSourceCurrent: () => boolean = () => true,
+): Promise<void> {
+    const owner = session();
+    if (!Object.hasOwn(useProjectStore.getState().locales, locale)) throw new Error(`Locale ${locale} is unavailable.`);
+    const path = resolveProjectFilePath(owner.path, 'game.json');
+    const tab = findBackingTab(path);
+    const check = () => {
+        owner.check();
+        if (!isSourceCurrent()) throw new Error('Localization selection or draft changed before saving locale resources.');
+        owner.check();
+        if (!manifestUnchanged(path, tab)) throw new Error('The manifest or an inline locale has unsaved or newer edits. Save those edits before saving locale resources.');
+    };
+    check();
+    const candidate = LocaleResourceProfileSchema.parse(next);
+    const source = await fsReadTextFile(path);
+    check();
+    if (tab && tab.savedTextContent !== source) throw new Error('Manifest changed on disk. Reopen it before saving locale resources.');
+    const manifest = parseManifest(source);
+    const parsed = LocalizationConfigSchema.optional().parse(manifest.localization);
+    if (!ownLocalizationValue(parsed?.locales, locale)) throw new Error(`Locale ${locale} is unavailable in the current manifest.`);
+    if (!equivalent(ownLocalizationValue(parsed?.profiles, locale), baseline)) {
+        throw new Error('Locale resources changed on disk. Reopen the project before saving.');
+    }
+
+    const localization = isRecord(manifest.localization) ? manifest.localization : {};
+    const profiles = isRecord(localization.profiles) ? localization.profiles : {};
+    const key = Object.keys(profiles).find(id => id.trim() === locale) ?? locale;
+    const current = ownLocalizationValue(profiles, key);
+    const profile = prepareResourceProfile(current, candidate);
+    if (equivalent(current, profile)) return;
+    if (profile === undefined) delete profiles[key];
+    else setOwnLocalizationValue(profiles, key, profile);
+    const replacement = { ...localization, profiles };
+    LocalizationConfigSchema.parse(replacement);
+    manifest.localization = replacement;
+
+    const text = JSON.stringify(manifest, undefined, 4);
+    await fsWriteTextFile(path, text, { expectedContent: source }, () => { check(); return true; });
+    owner.check();
+    const unchanged = manifestUnchanged(path, tab);
+    if (tab && unchanged) useWorkbenchStore.getState().updateTabContent(tab.id, text, { markDirty: false });
+    await reload(owner);
+    if (!unchanged) throw new Error('Locale resources were saved. Copy any unsaved manifest edits, reopen game.json, then merge those edits before saving.');
+}
+
 function assertAvailableLocale(locale: string, path: string, configured: Record<string, unknown>, projectPath: string): void {
     const current = useProjectStore.getState();
     const names = new Set([...Object.keys(configured), ...Object.keys(current.locales), ...Object.keys(current.localePaths)]);
     for (const name of names) {
-        const entry = configured[name];
+        const entry = ownLocalizationValue(configured, name);
+        const localePath = ownLocalizationValue(current.localePaths, name);
         const configuredPath = typeof entry === 'string' ? resolveProjectFilePath(projectPath, entry) : undefined;
         if (name === locale || fileNameKey(getLocaleManifestPath(name)) === fileNameKey(getLocaleManifestPath(locale))
             || configuredPath && pathKey(configuredPath) === pathKey(path)
-            || current.localePaths[name] && pathKey(current.localePaths[name]) === pathKey(path)) {
+            || localePath && pathKey(localePath) === pathKey(path)) {
             throw new Error(`Locale ${locale} conflicts with existing locale ${name} or its filename.`);
         }
     }
@@ -168,7 +237,7 @@ function backingPath(locale: string): string {
     const project = useProjectStore.getState();
     if (!project.projectPath) throw new Error('Open a project to edit locale strings.');
     if (!Object.hasOwn(project.locales, locale)) throw new Error(`Locale ${locale} is unavailable.`);
-    return project.localePaths[locale] ?? resolveProjectFilePath(project.projectPath, 'game.json');
+    return ownLocalizationValue(project.localePaths, locale) ?? resolveProjectFilePath(project.projectPath, 'game.json');
 }
 
 function bundleFromText(text: string | undefined, locale: string): LocaleBundle {
@@ -179,7 +248,7 @@ function bundleFromText(text: string | undefined, locale: string): LocaleBundle 
 }
 
 function ensureCleanManifest(path: string, tab: undefined | WorkbenchTab): void {
-    if (tab?.dirty || [...useProjectStore.getState().dirtyFiles].some(entry => pathKey(entry) === pathKey(path))) {
+    if (tab?.dirty || tab?.jsonEditorDraft || [...useProjectStore.getState().dirtyFiles].some(entry => pathKey(entry) === pathKey(path))) {
         throw new Error('Manifest has unsaved edits. Save it before adding a locale.');
     }
     if (tab && (tab.savedTextContent === undefined || tab.textContent !== tab.savedTextContent)) {
@@ -207,11 +276,11 @@ function findBackingTab(path: string): undefined | WorkbenchTab {
 
 function inlineBundle(data: unknown, locale: string): unknown {
     if (!isRecord(data) || !isRecord(data.localization) || !isRecord(data.localization.locales)) throw new Error('Manifest has no inline locales.');
-    return data.localization.locales[locale];
+    return ownLocalizationValue(data.localization.locales, locale);
 }
 
 function isInline(locale: string): boolean {
-    return !useProjectStore.getState().localePaths[locale];
+    return !ownLocalizationValue(useProjectStore.getState().localePaths, locale);
 }
 
 function manifestUnchanged(path: string, tab: undefined | WorkbenchTab): boolean {
@@ -229,6 +298,16 @@ function parseManifest(text: string): Record<string, unknown> {
 
 function pathKey(path: string): string {
     return canonicalPathForComparison(path);
+}
+
+function prepareResourceProfile(current: unknown, candidate: LocaleResourceProfile): LocaleResourceProfile | undefined {
+    const metadata = isRecord(current)
+        ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== 'font' && key !== 'images' && key !== 'voices'))
+        : {};
+    const profile = { ...metadata, ...candidate };
+    if (profile.images && Object.keys(profile.images).length === 0) delete profile.images;
+    if (profile.voices && Object.values(profile.voices).every(namespace => Object.keys(namespace).length === 0)) delete profile.voices;
+    return Object.keys(profile).length === 0 ? undefined : profile;
 }
 
 async function reload(owner: ReturnType<typeof session>): Promise<void> {

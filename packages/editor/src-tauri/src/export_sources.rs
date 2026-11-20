@@ -93,7 +93,7 @@ pub(super) fn hash_sources(
         hashes.insert(
             path.clone(),
             SourceHash {
-                hash: format!("{:x}", hash.finalize()),
+                hash: hex::encode(hash.finalize()),
                 size,
             },
         );

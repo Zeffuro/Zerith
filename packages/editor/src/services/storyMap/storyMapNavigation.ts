@@ -16,7 +16,7 @@ export async function openStoryMapSource(source: StoryMapSource): Promise<void> 
     const filePath = existing?.path ?? source.filePath;
     const isManifest = key === canonicalPathForComparison(resolveProjectFilePath(projectPath ?? '', 'game.json'));
     const expectedKind = isManifest ? 'manifest' : (source.scriptPath === undefined ? 'macros' : 'script');
-    if (existing && (expectedKind !== 'script' || existing.kind !== expectedKind || (existing.dirty && !isStoryMapSceneReadable(existing.textContent)))) {
+    if (existing && (expectedKind !== 'script' || existing.kind !== expectedKind || (existing.dirty && !isStoryMapSceneReadable(existing.textContent, filePath)))) {
         if (existing.kind === 'characters') executeWorkbenchOpenAction({ action: 'setCharactersView', view: 'json' });
         if (existing.kind === 'engineConfig') executeWorkbenchOpenAction({ action: 'setEngineConfigView', view: 'json' });
         if (existing.kind === 'items') executeWorkbenchOpenAction({ action: 'setItemsView', view: 'json' });

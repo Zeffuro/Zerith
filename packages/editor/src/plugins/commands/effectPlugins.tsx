@@ -1,7 +1,9 @@
 import { WEATHER_PRESET_DEFAULTS, type WeatherPreset } from '@zeffuro/zerith-core';
 import { CloudRain } from 'lucide-react';
 
+import { BackgroundInspector } from '../../components/inspector/BackgroundInspector';
 import { FlashInspector } from '../../components/inspector/FlashInspector';
+import { CameraInspector, ScreenTextInspector } from '../../components/inspector/PresentationInspectors';
 import { SetInspector } from '../../components/inspector/SetInspector';
 import { ShakeInspector } from '../../components/inspector/ShakeInspector';
 import { TransitionInspector } from '../../components/inspector/TransitionInspector';
@@ -11,6 +13,11 @@ import { editorTheme as t } from '../../theme/editorTheme';
 import { asInspector, type CommandPluginOverrides, readNumber, readString } from './shared';
 
 export const effectPluginOverrides: CommandPluginOverrides = {
+    camera: {
+        createDefault: () => ({ duration: 350, hold: 700, type: 'camera', xRatio: 0.5, yRatio: 0.5, zoom: 1.5 }),
+        getSummary: node => `${readNumber(node, 'zoom', 1)}× • focus ${readNumber(node, 'xRatio', 0.5)}, ${readNumber(node, 'yRatio', 0.5)}`,
+        Inspector: asInspector(CameraInspector),
+    },
     flash: {
         createDefault: () => ({ color: 0xFF_FF_FF, duration: 200, type: 'flash', wait: false }),
         getSummary: (node) => {
@@ -22,6 +29,12 @@ export const effectPluginOverrides: CommandPluginOverrides = {
     },
     scene_change: {
         createDefault: () => ({ assetUrl: '', duration: 500, type: 'scene_change' }),
+        Inspector: asInspector(BackgroundInspector),
+    },
+    screen_text: {
+        createDefault: () => ({ duration: 1500, style: 'card', text: '', type: 'screen_text' }),
+        getSummary: node => readString(node, 'text'),
+        Inspector: asInspector(ScreenTextInspector),
     },
     set: { Inspector: asInspector(SetInspector) },
     shake: {

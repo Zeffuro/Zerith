@@ -1,12 +1,42 @@
-import { describe, expect, it } from 'vitest';
+import { SchemaRegistry } from '@zeffuro/zerith-core/schemas';
+import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { normalizeNode, normalizeScript } from '../helpers';
+
+const defaultType = 'plugin.normalize-own-default';
+afterEach(() => { delete SchemaRegistry.schemas[defaultType]; });
 
 function createLegacyIfNode(children: unknown[] = []): Record<string, unknown> {
     return JSON.parse(`{"type":"if","then":${JSON.stringify(children)}}`) as Record<string, unknown>;
 }
 
 describe('normalizeNode', () => {
+    it('keeps command-shaped plugin payloads and unrelated leaf fields opaque', () => {
+        const payload = { body: [{ step: 0, type: 'for' }], onFalse: [{ type: 'while' }], onTrue: [createLegacyIfNode()] };
+        const plugin = { ...payload, type: 'plugin.payload' };
+        const leaf = { ...payload, speaker: '', text: 'Line', type: 'dialogue' };
+        expect(normalizeNode(plugin)).toEqual(plugin);
+        expect(normalizeNode(leaf)).toEqual(leaf);
+    });
+
+    it('normalizes actual block children without modifying the caller', () => {
+        const node = { commands: [createLegacyIfNode()], type: 'block' };
+        const before = structuredClone(node);
+        expect(normalizeNode(node)).toEqual({ commands: [{ onFalse: [], onTrue: [], type: 'if' }], type: 'block' });
+        expect(node).toEqual(before);
+    });
+
+    it('materializes own special schema defaults without inherited reads or setters', () => {
+        SchemaRegistry.register(defaultType, z.looseObject({ ['__proto__']: z.string().default('Own prototype field'), constructor: z.string().default('Own constructor field'), type: z.literal(defaultType) }));
+        const normalized = normalizeNode({ type: defaultType }) as Record<string, unknown>;
+        expect(Object.hasOwn(normalized, '__proto__')).toBe(true);
+        expect(normalized.__proto__).toBe('Own prototype field');
+        expect(Object.hasOwn(normalized, 'constructor')).toBe(true);
+        expect(normalized.constructor).toBe('Own constructor field');
+        expect(Object.getPrototypeOf(normalized)).toBe(Object.prototype);
+    });
+
     it('migrates legacy if branches and normalizes nested branch commands', () => {
         const nestedIf = createLegacyIfNode([{ duration: 1, type: 'wait' }]);
         const legacyRoot = createLegacyIfNode([{ body: [nestedIf], from: 1, step: 0, to: 3, type: 'for' }]);

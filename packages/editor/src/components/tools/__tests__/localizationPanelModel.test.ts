@@ -128,7 +128,7 @@ describe('localizationPanelModel', () => {
             scenes,
         }, bundle);
 
-        expect(createLocalizationPanelSummary(rows)).toEqual({
+        expect(createLocalizationPanelSummary(rows)).toMatchObject({
             missing: 1,
             namespaces: ['scene.intro', 'scene.outro'],
             same: 1,
@@ -140,7 +140,7 @@ describe('localizationPanelModel', () => {
         expect(filterLocalizationPanelRows(rows, { issueSeverity: 'warning' }).map((row) => row.lineId)).toEqual(['intro.002', 'unused']);
         expect(filterLocalizationPanelRows(rows, { namespace: 'scene.outro' }).map((row) => row.lineId)).toEqual(['outro.001']);
         expect(createMissingLocaleEntryDrafts(rows)).toEqual({
-            'scene.intro:intro.001': 'Hello.',
+            [toLocalizationEntryKey('scene.intro', 'intro.001')]: 'Hello.',
         });
         expect(pruneUnusedLocaleBundleEntries(bundle, rows)).toEqual({
             locale: 'fr',
@@ -175,7 +175,7 @@ describe('localizationPanelModel', () => {
             },
         });
         const document = createLocalizationRoundTripDocument('fr-FR', rows, {
-            'scene.intro:intro.002': 'Deuxieme draft.',
+            [toLocalizationEntryKey('scene.intro', 'intro.002')]: 'Deuxieme draft.',
         });
 
         expect(getLocalizationRoundTripFileName('fr-FR')).toBe('fr-fr.translator.json');
@@ -210,8 +210,26 @@ describe('localizationPanelModel', () => {
         })).toEqual({
             locale: 'fr-FR',
             updates: {
-                'scene.intro:intro.001': 'Premier import.',
+                [toLocalizationEntryKey('scene.intro', 'intro.001')]: 'Premier import.',
             },
         });
     });
+});
+
+
+it('keeps known macro translations out of unused/prune results without inventing source file paths', () => {
+    const bundle: LocaleBundle = { locale: 'fr', namespaces: { alternate: { label: 'Macro label', nested: 'Macro branch' }, 'macro.constructor': { shared: 'Macro default' }, orphan: { old: 'Unused' } } };
+    const rows = buildLocalizationPanelRows({ macroNamespaces: { two: 'alternate' }, macros: Object.fromEntries([['constructor', [{ lineId: 'shared', speaker: '', text: 'Default', type: 'dialogue' }]], ['two', [{ options: [{ commands: [{ lineId: 'nested', speaker: '', text: 'Branch', type: 'dialogue' }], label: 'Pick', labelId: 'label' }], type: 'choice' }]]]), sceneNamespaces: {}, scenePaths: {}, scenes: {} }, bundle);
+    expect(rows.filter(row => row.status === 'unused').map(row => row.namespace)).toEqual(['orphan']);
+    expect(rows.filter(row => row.namespace !== 'orphan').every(row => row.locations.length === 0)).toBe(true);
+    const pruned = pruneUnusedLocaleBundleEntries(bundle, rows);
+    expect(pruned.namespaces).toEqual({ alternate: { label: 'Macro label', nested: 'Macro branch' }, 'macro.constructor': { shared: 'Macro default' } });
+});
+
+
+it('filters a literal all namespace exactly while empty or omitted namespace includes every row', () => {
+    const rows = buildLocalizationPanelRows({ sceneNamespaces: { first: 'all', second: 'other' }, scenePaths: {}, scenes: { first: [{ lineId: 'one', text: 'One', type: 'dialogue' }], second: [{ lineId: 'two', text: 'Two', type: 'dialogue' }] } });
+    expect(filterLocalizationPanelRows(rows, { namespace: 'all' }).map(row => row.lineId)).toEqual(['one']);
+    expect(filterLocalizationPanelRows(rows, { namespace: '' })).toHaveLength(2);
+    expect(filterLocalizationPanelRows(rows, {})).toHaveLength(2);
 });

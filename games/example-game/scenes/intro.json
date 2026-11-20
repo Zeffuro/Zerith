@@ -130,6 +130,22 @@
                     "label": "Staging and presentation",
                     "id": "scene.intro.choice.014.option.003",
                     "labelId": "scene.intro.choice.014.option.003.label"
+                },
+                {
+                    "id": "scene.intro.choice.014.option.cafe",
+                    "label": "A quiet conversation",
+                    "labelId": "scene.intro.choice.014.option.cafe.label",
+                    "commands": [
+                        {
+                            "type": "set",
+                            "key": "selected_route",
+                            "value": "cafe"
+                        },
+                        {
+                            "type": "jump",
+                            "to": "cafe_conversation"
+                        }
+                    ]
                 }
             ],
             "type": "choice",

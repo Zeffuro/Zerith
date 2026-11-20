@@ -10,6 +10,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const reportScripts = ['report-package-publication.mjs', 'report-npm-publication.mjs'];
 const requiredShellFiles = [
     'index.html', 'scripts/build-game.mjs', 'scripts/content-compiler.mjs',
+    'scripts/export-paths.mjs', 'scripts/export-paths.d.mts',
+    'src/assets/button-art/arrow-left.svg', 'src/assets/button-art/bars.svg',
+    'src/assets/button-art/gear.svg', 'src/assets/button-art/THIRD_PARTY_NOTICES.txt',
     'src/main.ts', 'vite.config.ts', 'README.md', 'LICENSE',
 ];
 
@@ -72,7 +75,7 @@ test('runtime globs pack complete player inputs and limited registry checks succ
         manifest.scripts.postpack = 'node -e "throw new Error(\'postpack must not run\')"';
     });
     const results = reports(directory);
-    assert.deepEqual(results.map(({ status }) => status), [0, 0]);
+    assert.deepEqual(results.map(({ status }) => status), [0, 0], JSON.stringify(results.map(({ report }) => report)));
     assert.equal(results[0].report.status, 'ready');
     assert.equal(results[1].report.status, 'limited');
     assert.equal(results[1].report.blocked, 0);
@@ -118,12 +121,14 @@ test('missing runtime glob fails both report commands', async (t) => {
     assertBlocked(reports(directory), 'Missing packed files:');
 });
 
-test('npm exclusions cannot hide a required runtime module', async (t) => {
+test('npm exclusions cannot hide required runtime files or attribution', async (t) => {
     const { directory } = await fixture(t);
-    await updateManifest(directory, 'packages/player/package.json', (manifest) => {
-        manifest.files.push('!src/runtime/bootstrapPlayer.ts');
-    });
-    assertBlocked(reports(directory), 'src/runtime/bootstrapPlayer.ts');
+    for (const file of ['src/runtime/bootstrapPlayer.ts', 'src/assets/button-art/THIRD_PARTY_NOTICES.txt']) {
+        await updateManifest(directory, 'packages/player/package.json', (manifest) => {
+            manifest.files.push(`!${file}`);
+        });
+        assertBlocked(reports(directory), file);
+    }
 });
 
 test('missing source file is blocked even when its allowlist glob remains', async (t) => {

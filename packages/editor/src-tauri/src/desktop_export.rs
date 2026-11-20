@@ -123,7 +123,7 @@ fn validate_runtime(directory: &Path) -> Result<DesktopRuntime, String> {
             return Err("Runtime executable must be a regular file".to_owned());
         }
         let bytes = fs::read(source).map_err(|error| error.to_string())?;
-        if bytes.is_empty() || format!("{:x}", Sha256::digest(&bytes)) != manifest.sha256 {
+        if bytes.is_empty() || hex::encode(Sha256::digest(&bytes)) != manifest.sha256 {
             return Err("Runtime executable checksum does not match".to_owned());
         }
         Ok(DesktopRuntime {
@@ -254,7 +254,7 @@ fn desktop_metadata(manifest: &Value, config: &Value) -> Result<Value, String> {
         .filter(|character| *character != '-')
         .collect::<String>();
     let slug = if slug.is_empty() { "game" } else { &slug };
-    let digest = format!("{:x}", Sha256::digest(seed.as_bytes()));
+    let digest = hex::encode(Sha256::digest(seed.as_bytes()));
     let dimension = |key: &str, fallback: u64, minimum: u64| {
         config
             .get("display")

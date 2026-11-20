@@ -1,5 +1,7 @@
 import type { IEvidenceManager, IFlowManager, IStateManager } from '../interfaces/managers';
-import type { BaseCommand, CommandHandler } from '../types';
+import type { BaseCommand, CommandHandler, ExecutionContext } from '../types';
+
+import { injectChildren } from '../runtime/commandProvenance';
 
 export type ComparisonOp = 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'neq';
 
@@ -39,7 +41,7 @@ export class IfHandler implements CommandHandler<IfCommand> {
         this.state = state;
     }
 
-    execute = (command: IfCommand) => {
+    execute = (command: IfCommand, context?: ExecutionContext) => {
         let conditionMet: boolean;
 
         if (command.all) {
@@ -57,9 +59,9 @@ export class IfHandler implements CommandHandler<IfCommand> {
         }
 
         if (conditionMet && command.onTrue) {
-            this.flow.injectCommands(command.onTrue);
+            injectChildren(this.flow, command.onTrue, context, ['onTrue']);
         } else if (!conditionMet && command.onFalse) {
-            this.flow.injectCommands(command.onFalse);
+            injectChildren(this.flow, command.onFalse, context, ['onFalse']);
         }
         return Promise.resolve();
     };

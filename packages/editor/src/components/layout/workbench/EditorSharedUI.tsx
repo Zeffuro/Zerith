@@ -2,9 +2,18 @@ import type { ReactNode } from 'react';
 
 import { editorTheme as t } from '../../../theme/editorTheme';
 
-export function Field({ children, label }: { children: ReactNode; label: string }) {
+export function Field({ children, htmlFor, label }: { children: ReactNode; htmlFor?: string; label: string }) {
+    const style = { color: t.text.normal, display: 'grid', fontSize: '0.8rem', gap: 6 };
+    if (htmlFor) {
+        return (
+            <div style={style}>
+                <label htmlFor={htmlFor}>{label}</label>
+                {children}
+            </div>
+        );
+    }
     return (
-        <label style={{ color: t.text.normal, display: 'grid', fontSize: '0.8rem', gap: 6 }}>
+        <label style={style}>
             <span>{label}</span>
             {children}
         </label>

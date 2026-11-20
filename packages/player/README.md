@@ -87,6 +87,14 @@ The editor provides title alignment (`left`, `center`, `right`), menu font
 `backgroundOpacity` range from 0 to 1. Background opacity affects the authored
 menu background image. Controls stay within the available viewport width.
 
+Under **Engine Config → Player menus → Button artwork**, choose project images
+for Game menu, Settings or Back. The Game menu icon is shown in the corner
+on Android. Add your images to `assets/`, for example `assets/ui/settings.svg`,
+then choose each image and select **Apply**.
+In JSON, set `player.buttonArt` with project-relative paths for `menu`, `settings`
+or `back`. Clear an override to restore its default icon. Offline exports include
+the bundled Font Awesome Free attribution in `zerith-player/THIRD_PARTY_NOTICES.txt`.
+
 Drag an enabled action by its handle to reorder it. A focused handle also accepts
 Arrow Up and Arrow Down. New Game and Resume remain available. Empty appearance
 overrides use the defaults, and Use player defaults clears all known menu fields.

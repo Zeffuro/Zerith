@@ -1,4 +1,4 @@
-import type { EngineConfigFile } from '@zeffuro/zerith-core';
+import type { EngineConfigFile, PlayerButtonArtRole } from '@zeffuro/zerith-core';
 
 import { isRecord } from '../../../utils/typeGuards';
 
@@ -60,7 +60,7 @@ export function requiredPlayerConfigAction(menu: PlayerConfigMenu): PlayerConfig
 
 export function resetPlayerConfig(config: EngineConfigFile): EngineConfigFile {
     const player = { ...readPlayerConfigRecord(config.player) };
-    for (const key of ['backgroundOpacity', 'buttonColor', 'buttonHeight', 'cornerStyle', 'menuFont', 'menuFontSize', 'menuWidth', 'panelColor', 'panelOpacity', 'textColor', 'titleAlignment', 'accentColor', 'actionLabels', 'background', 'enabled', 'pauseActions', 'rememberSettings', 'saveSlots', 'subtitle', 'title', 'titleActions']) {
+    for (const key of ['backgroundOpacity', 'buttonArt', 'buttonColor', 'buttonHeight', 'cornerStyle', 'menuFont', 'menuFontSize', 'menuWidth', 'panelColor', 'panelOpacity', 'textColor', 'titleAlignment', 'accentColor', 'actionLabels', 'background', 'enabled', 'pauseActions', 'rememberSettings', 'saveSlots', 'subtitle', 'title', 'titleActions']) {
         delete player[key];
     }
     const next = { ...config };
@@ -74,6 +74,17 @@ export function setPlayerConfigAction(config: EngineConfigFile, menu: PlayerConf
     const actions = readPlayerConfigActions(config.player, menu).filter(item => item !== action);
     if (visible) actions.push(action);
     return { ...config, player: { ...readPlayerConfigRecord(config.player), [menu]: actions } };
+}
+
+export function setPlayerConfigButtonArt(config: EngineConfigFile, role: PlayerButtonArtRole, value: string): EngineConfigFile {
+    const player = { ...readPlayerConfigRecord(config.player) };
+    const artwork = { ...readPlayerConfigRecord(player.buttonArt) };
+    const path = value.replace(/^\/+/u, '');
+    if (path.trim().length === 0) delete artwork[role];
+    else artwork[role] = path;
+    if (Object.keys(artwork).length > 0) player.buttonArt = artwork;
+    else delete player.buttonArt;
+    return { ...config, player };
 }
 
 export function setPlayerConfigField(config: EngineConfigFile, key: PlayerConfigField, value: boolean | number | string | undefined): EngineConfigFile {

@@ -17,7 +17,7 @@ fn fixture_runtime(directory: &Path, overrides: Value) -> PathBuf {
     let bytes = b"fixture compiled player bytes";
     fs::write(runtime.join(executable), bytes).unwrap();
     let mut manifest = json!({ "formatVersion": 1, "platform": platform(), "arch": architecture(),
-        "executable": executable, "sha256": format!("{:x}", Sha256::digest(bytes)), "runtimeVersion": RUNTIME_VERSION });
+        "executable": executable, "sha256": hex::encode(Sha256::digest(bytes)), "runtimeVersion": RUNTIME_VERSION });
     for (key, value) in overrides.as_object().unwrap() {
         manifest[key] = value.clone();
     }

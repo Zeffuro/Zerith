@@ -6,6 +6,9 @@ import {
     executeProjectValidationCommand,
     formatProjectValidationReport,
 } from '../projectValidationCommand';
+import { analyzeReachableChoices } from '../reachableChoiceTraversal';
+
+vi.mock('@pixi/sound', () => ({ sound: {} }));
 
 function createReport(overrides: Partial<ProjectValidationReport> = {}): ProjectValidationReport {
     return {
@@ -33,6 +36,7 @@ function createReport(overrides: Partial<ProjectValidationReport> = {}): Project
         manifest: {},
         manifestPath: '/project/game.json',
         projectPath: '/project',
+        reachability: { assetCoverage: 'checked', issues: [], status: 'analyzed', traversal: analyzeReachableChoices({ scenes: [{ commands: [], sceneName: 'intro' }] }) },
         scenes: [
             {
                 commands: [],
@@ -86,6 +90,13 @@ describe('projectValidationCommand', () => {
 
         expect(result).toEqual({ report, status: 'ok' });
         expect(log).toHaveBeenCalledWith('editor', 'info', expect.stringContaining('Project validation: clean'));
+    });
+
+    it('reports incomplete route coverage even when other checks are clean', async () => {
+        const log = vi.fn();
+        const report = createReport({ reachability: { reason: 'Invalid saved scripts', startScene: 'intro', status: 'unavailable' } });
+        expect(await executeProjectValidationCommand('/project', { buildReport: vi.fn(() => Promise.resolve(report)), log })).toEqual({ report, status: 'issues' });
+        expect(log).toHaveBeenCalledWith('editor', 'warn', expect.stringContaining('Story routes from “intro” unavailable'));
     });
 
     it('logs validation issues as warnings', async () => {

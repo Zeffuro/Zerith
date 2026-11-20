@@ -28,7 +28,7 @@ import { DOCK_PANELS } from './dock/dockPanelIds';
 import { EditorSurface } from './EditorSurface';
 import { Explorer } from './explorer/Explorer';
 import { TopChrome } from './TopChrome';
-import { WorkbenchTabs } from './workbench/WorkbenchTabs';
+import { WORKBENCH_PANEL_DOM_ID, workbenchTabDomId, WorkbenchTabs } from './workbench/WorkbenchTabs';
 
 const GamePreview = lazy(() => import('../GamePreview').then((m) => ({ default: m.GamePreview })));
 
@@ -255,7 +255,10 @@ export function DockLayoutHost() {
                 return <ConsolePanel />;
             }
             case DOCK_PANELS.editor: {
-                return <EditorSurface />;
+                return <div aria-labelledby={activeWorkbenchTabId ? workbenchTabDomId(activeWorkbenchTabId) : undefined}
+                    id={WORKBENCH_PANEL_DOM_ID} role={activeWorkbenchTabId ? 'tabpanel' : undefined} style={{ height: '100%' }}>
+                    <EditorSurface />
+                </div>;
             }
             case DOCK_PANELS.explorer: {
                 return <Explorer />;

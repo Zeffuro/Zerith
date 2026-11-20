@@ -2,7 +2,7 @@ import type { DialogueCommand } from '@zeffuro/zerith-core';
 
 import { resolveLocalizedText } from '@zeffuro/zerith-core/utils/Localization';
 import { Archive, Bold, Clock, FastForward, Italic, Languages, Palette, Underline, Volume2, Wand2, X } from 'lucide-react';
-import { type ReactNode, useMemo, useRef } from 'react';
+import { type ReactNode, useId, useMemo, useRef } from 'react';
 
 import { useInspectorFieldEditor } from '../../hooks/useInspectorFieldEditor';
 import { resolvePreviewLocaleBundle } from '../../services/localizationPreview';
@@ -18,6 +18,7 @@ import {
     readDialogueVoiceDraft,
     summarizeDialogueLineId,
 } from './dialogueInspectorModel';
+import { DialoguePresentationInspector } from './DialoguePresentationInspector';
 import { FieldError } from './FieldError';
 import { AssetPickerField } from './fields/AssetPickerField';
 
@@ -26,6 +27,7 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
     const lineIdErrors = getFieldErrors('lineId');
     const speakerErrors = getFieldErrors('speaker');
     const textErrors = getFieldErrors('text');
+    const fieldId = useId();
     const textareaReference = useRef<HTMLTextAreaElement>(null);
     const selectedNodePath = useScriptStore((state) => state.selectedNodePath);
 
@@ -141,23 +143,24 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
-                <label style={labelStyle}>Speaker</label>
+                <label htmlFor={`${fieldId}-speaker`} style={labelStyle}>Speaker</label>
                 <input
-                    list="dialogue-character-ids"
+                    id={`${fieldId}-speaker`}
+                    list={`${fieldId}-characters`}
                     onChange={(event) => handleChange('speaker', event.target.value)}
                     style={getFieldInputStyle('speaker')}
                     type="text"
                     value={node.speaker || ''}
                 />
                 <FieldError errors={speakerErrors} />
-                <datalist id="dialogue-character-ids">
+                <datalist id={`${fieldId}-characters`}>
                     {charKeys.map((k) => <option key={k} value={k} />)}
                 </datalist>
             </div>
 
             <div>
                 <div style={{ alignItems: 'center', display: 'flex', gap: `${8 * uiScale}px`, justifyContent: 'space-between', marginBottom: `${6 * uiScale}px` }}>
-                    <label style={{ ...labelStyle, marginBottom: 0 }}>Line ID</label>
+                    <label htmlFor={`${fieldId}-line`} style={{ ...labelStyle, marginBottom: 0 }}>Line ID</label>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: `${6 * uiScale}px`, justifyContent: 'flex-end' }}>
                         <button
                             className="toolbar-btn"
@@ -184,6 +187,7 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
                     </div>
                 </div>
                 <input
+                    id={`${fieldId}-line`}
                     onChange={(event) => handleChange('lineId', event.target.value.trim() || undefined)}
                     placeholder="scene.line.001"
                     style={getFieldInputStyle('lineId')}
@@ -242,8 +246,9 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
             </div>
 
             <div>
-                <label style={labelStyle}>Backlog</label>
+                <label htmlFor={`${fieldId}-backlog`} style={labelStyle}>Backlog</label>
                 <select
+                    id={`${fieldId}-backlog`}
                     onChange={(event) => updateBacklogVisibility(event.target.value === 'hide' ? 'hide' : 'show')}
                     style={getFieldInputStyle('backlogVisibility')}
                     value={backlogVisibility}
@@ -255,7 +260,7 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
 
             <div>
                 <div style={{ alignItems: 'center', display: 'flex', gap: `${8 * uiScale}px`, justifyContent: 'space-between', marginBottom: `${6 * uiScale}px` }}>
-                    <label style={{ ...labelStyle, marginBottom: 0 }}>Voice</label>
+                    <label htmlFor={`${fieldId}-voice`} style={{ ...labelStyle, marginBottom: 0 }}>Voice</label>
                     <button
                         disabled={!hasVoiceAttachment}
                         onClick={() => handleChange('voice', void 0)}
@@ -269,15 +274,17 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
                 </div>
                 <div style={{ display: 'grid', gap: `${8 * uiScale}px` }}>
                     <AssetPickerField
+                        inputId={`${fieldId}-voice`}
                         inputStyle={getFieldInputStyle('voice')}
                         kind="voice"
-                        listId="dialogue-voice-asset-options"
+                        listId={`${fieldId}-voice-options`}
                         onChange={(assetUrl) => updateVoiceDraft({ assetUrl })}
                         placeholder="/assets/voice/line.ogg or /assets/voice/lines.sheet.json:cue"
                         value={voiceDraft.assetUrl}
                     />
                     <div style={{ display: 'grid', gap: `${8 * uiScale}px`, gridTemplateColumns: 'minmax(0, 1fr) 96px' }}>
                         <input
+                            aria-label="Voice cue"
                             onChange={(event) => updateVoiceDraft({ cue: event.target.value })}
                             placeholder="cue"
                             style={getFieldInputStyle('voice')}
@@ -285,6 +292,7 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
                             value={voiceDraft.cue}
                         />
                         <input
+                            aria-label="Voice volume"
                             max="2"
                             min="0"
                             onChange={(event) => updateVoiceDraft({ volume: event.target.value })}
@@ -300,7 +308,7 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
 
             <div>
                 <div style={{ alignItems: 'center', display: 'flex', justifyContent: 'space-between', marginBottom: `${6 * uiScale}px` }}>
-                    <label style={{ ...labelStyle, marginBottom: 0 }}>Text</label>
+                    <label htmlFor={`${fieldId}-text`} style={{ ...labelStyle, marginBottom: 0 }}>Text</label>
                     <div style={{ display: 'flex', gap: '4px' }}>
                         <button onClick={() => insertTag('<b>', '</b>')} style={buttonStyle} title="Bold"><Bold size={12 * uiScale} /></button>
                         <button onClick={() => insertTag('<i>', '</i>')} style={buttonStyle} title="Italic"><Italic size={12 * uiScale} /></button>
@@ -311,6 +319,7 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
                     </div>
                 </div>
                 <textarea
+                    id={`${fieldId}-text`}
                     onChange={(event) => handleChange('text', event.target.value)}
                     ref={textareaReference}
                     rows={5}
@@ -326,6 +335,8 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
                     {renderPreview(node.text)}
                 </div>
             </div>
+
+            <DialoguePresentationInspector characters={characters} index={index} node={node} />
         </div>
     );
 }

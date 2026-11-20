@@ -1,4 +1,6 @@
-import { type RefObject, useEffect } from 'react';
+import { type RefObject, useLayoutEffect, useRef } from 'react';
+
+const activeDialogsByDocument = new WeakMap<Document, HTMLElement[]>();
 
 export const FOCUSABLE_DIALOG_SELECTOR = [
     'a[href]',
@@ -26,6 +28,7 @@ export type UseDialogFocusTrapOptions = {
     active?: boolean;
     containerReference: RefObject<HTMLElement | null>;
     initialFocusSelector?: string;
+    onEscape?: () => void;
     restoreFocus?: boolean;
 };
 
@@ -47,20 +50,31 @@ export function useDialogFocusTrap({
     active = true,
     containerReference,
     initialFocusSelector,
+    onEscape,
     restoreFocus = true,
 }: UseDialogFocusTrapOptions): void {
-    useEffect(() => {
+    const escapeReference = useRef(onEscape);
+    useLayoutEffect(() => {
+        escapeReference.current = onEscape;
+    }, [onEscape]);
+
+    useLayoutEffect(() => {
         if (!active) return;
 
         const container = containerReference.current;
         if (!container) return;
 
         const ownerDocument = container.ownerDocument;
+        const activeDialogs = activeDialogsByDocument.get(ownerDocument) ?? [];
+        activeDialogsByDocument.set(ownerDocument, activeDialogs);
+        activeDialogs.push(container);
+        const isTopDialog = () => activeDialogs.at(-1) === container;
         const previousFocus = ownerDocument.activeElement instanceof HTMLElement
             ? ownerDocument.activeElement
             : undefined;
 
         const focusInitialElement = () => {
+            if (!isTopDialog()) return;
             if (ownerDocument.activeElement instanceof HTMLElement && container.contains(ownerDocument.activeElement)) {
                 return;
             }
@@ -75,9 +89,16 @@ export function useDialogFocusTrap({
             nextElement.focus({ preventScroll: true });
         };
 
-        const focusTimer = globalThis.setTimeout(focusInitialElement, 0);
+        focusInitialElement();
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.defaultPrevented || event.key !== 'Tab') return;
+            if (event.defaultPrevented || event.isComposing || !isTopDialog()) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!event.repeat) escapeReference.current?.();
+                return;
+            }
+            if (event.key !== 'Tab') return;
 
             const focusableElements = collectFocusableDialogElements(container);
             if (focusableElements.length === 0) {
@@ -99,17 +120,21 @@ export function useDialogFocusTrap({
             if (nextIndex === undefined) return;
 
             event.preventDefault();
-            focusableElements[nextIndex]?.focus({ preventScroll: true });
+            focusableElements[nextIndex]?.focus();
         };
 
         ownerDocument.addEventListener('keydown', onKeyDown, true);
 
         return () => {
-            globalThis.clearTimeout(focusTimer);
             ownerDocument.removeEventListener('keydown', onKeyDown, true);
+            const wasTopDialog = isTopDialog();
+            activeDialogs.splice(activeDialogs.lastIndexOf(container), 1);
 
-            if (restoreFocus && previousFocus?.isConnected) {
+            const parentDialog = activeDialogs.at(-1);
+            if (wasTopDialog && restoreFocus && previousFocus?.isConnected && (!parentDialog || parentDialog.contains(previousFocus))) {
                 previousFocus.focus({ preventScroll: true });
+            } else if (wasTopDialog && parentDialog) {
+                (collectFocusableDialogElements(parentDialog)[0] ?? parentDialog).focus();
             }
         };
     }, [active, containerReference, initialFocusSelector, restoreFocus]);
@@ -124,7 +149,7 @@ function hasHiddenOrInertAncestor(element: HTMLElement): boolean {
 
     while (current) {
         if (current.hidden) return true;
-        if (current.hasAttribute('inert')) return true;
+        if (current.hasAttribute('inert') || current.getAttribute('aria-hidden') === 'true') return true;
         current = current.parentElement;
     }
 
@@ -138,6 +163,7 @@ function isFocusableDialogElement(element: HTMLElement): boolean {
     if (element.tabIndex < 0) return false;
     if (hasDisabledProperty(element) && element.disabled) return false;
     if (hasHiddenOrInertAncestor(element)) return false;
+    if (element.matches(':disabled') || element.checkVisibility?.({ visibilityProperty: true }) === false) return false;
 
     return true;
 }

@@ -4,17 +4,19 @@ import type {
     CompiledContentCacheEntryKind,
     CompiledContentCacheSource,
     CompiledContentManifest,
+    CompiledVoiceMatching,
 } from '../types/CompiledContent';
 
+import { LocaleResourceProfilesSchema, LocalizationConfigSchema } from '../schemas/localizationSchemas';
+import { buildVoiceConventionIndex, readVoiceConvention, type VoiceConvention, type VoiceConventionIndex, voiceConventionSourceUnits } from '../source/voiceConvention';
 import { toDialogueVoiceAssetReference } from './DialogueVoice';
 import { analyzeStoryGraph } from './StoryGraph';
 
-interface CompileContentManifestInput {
+interface CompileContentManifestInput extends VoiceMatchingSource {
     characters?: Record<string, CharacterDefinition>;
     items?: Record<string, ItemManifestEntry>;
     locales?: Record<string, LocaleBundle>;
-    macros?: Record<string, Script>;
-    manifest: GameManifest;
+    projectFiles?: readonly string[];
     scenes: Record<string, SceneFile | Script>;
 }
 
@@ -25,8 +27,15 @@ interface ExtractScriptAssetDependenciesOptions {
 interface MutableAssetDependencies {
     audio: Set<string>;
     audiosheets: Set<string>;
+    fonts: Set<string>;
     spritesheets: Set<string>;
     textures: Set<string>;
+}
+
+interface VoiceMatchingSource {
+    macros?: Record<string, Script>;
+    manifest: GameManifest;
+    scenes: Record<string, unknown>;
 }
 
 const COMMAND_COLLECTION_KEYS = ['body', 'commands', 'onFalse', 'onTrue'] as const;
@@ -88,6 +97,7 @@ export function collectCompiledContentCacheSources(
 export function collectDependencyPaths(dependencies: CompiledAssetDependencies): string[] {
     return [
         ...dependencies.audio,
+        ...dependencies.fonts ?? [],
         ...dependencies.audiosheets,
         ...dependencies.spritesheets,
         ...dependencies.textures,
@@ -106,10 +116,23 @@ export function collectItemAssetDependencies(
     return freezeAssetDependencies(assets);
 }
 
+export function collectLocaleResourceDependencies(manifest: GameManifest): CompiledAssetDependencies {
+    const assets = createMutableAssetDependencies();
+    const parsed = LocaleResourceProfilesSchema.safeParse(ownResourceValue(ownResourceValue(manifest, 'localization'), 'profiles') ?? {});
+    if (!parsed.success) throw new Error('Invalid locale resource profiles.');
+    for (const profile of Object.values(parsed.data)) {
+        addAsset(assets.fonts, profile.font?.assetUrl);
+        for (const target of Object.values(profile.images ?? {})) addAsset(assets.textures, target);
+        for (const namespace of Object.values(profile.voices ?? {})) for (const voice of Object.values(namespace)) addVoiceReference(assets, voice);
+    }
+    return freezeAssetDependencies(assets);
+}
+
 export function compileContentManifest(input: CompileContentManifestInput): CompiledContentManifest {
     const globalAssets = mergeAssetDependencies(
         collectCharacterAssetDependencies(input.characters),
         collectItemAssetDependencies(input.items),
+        collectLocaleResourceDependencies(input.manifest),
     );
     const byScene: Record<string, CompiledAssetDependencies> = {};
     const scenes: CompiledContentManifest['scenes'] = {};
@@ -139,10 +162,12 @@ export function compileContentManifest(input: CompileContentManifestInput): Comp
         };
     }
 
+    const voiceMatching = compileVoiceMatching(input, input.projectFiles);
     const allAssets = mergeAssetDependencies(
         globalAssets,
         ...Object.values(byScene),
     );
+    if (voiceMatching) allAssets.audio = sortAssets(new Set([...allAssets.audio, ...voiceMatching.paths]));
 
     const locales = input.locales && Object.keys(input.locales).length > 0
         ? summarizeLocales(input.locales)
@@ -164,11 +189,30 @@ export function compileContentManifest(input: CompileContentManifestInput): Comp
             ...(input.manifest.title ? { title: input.manifest.title } : {}),
             ...(input.manifest.version ? { version: input.manifest.version } : {}),
         },
+        ...(voiceMatching ? { voiceMatching } : {}),
     };
+}
+
+export function compileVoiceMatching(input: VoiceMatchingSource, projectFiles: readonly string[] | undefined): CompiledVoiceMatching | undefined {
+    const config = readVoiceConvention(ownResourceValue(input.manifest, 'voiceMatching'));
+    if (!config || projectFiles === undefined) return;
+    const index = indexProjectVoices(input, config, projectFiles);
+    if (index?.status !== 'ready') return;
+    const paths = admittedVoicePaths(index).toSorted((left, right) => left.localeCompare(right));
+    return { ...config, paths };
 }
 
 export function createEmptyCompiledAssetDependencies(): CompiledAssetDependencies {
     return freezeAssetDependencies(createMutableAssetDependencies());
+}
+
+export function dialogueCueAssets(presentation: unknown): { assetUrl: string; index: number }[] {
+    if (!isRecord(presentation) || !Array.isArray(presentation.cues)) return [];
+    return (presentation.cues as unknown[]).flatMap((cue, index) => {
+        const effect = isRecord(cue) ? cue.effect : undefined;
+        return isRecord(effect) && effect.type === 'sfx' && typeof effect.assetUrl === 'string'
+            ? [{ assetUrl: effect.assetUrl, index }] : [];
+    });
 }
 
 export function extractScriptAssetDependencies(
@@ -185,12 +229,26 @@ export function mergeAssetDependencies(...dependencies: CompiledAssetDependencie
 
     for (const dependency of dependencies) {
         for (const assetUrl of dependency.audio) assets.audio.add(assetUrl);
+        for (const assetUrl of dependency.fonts ?? []) assets.fonts.add(assetUrl);
         for (const assetUrl of dependency.audiosheets) assets.audiosheets.add(assetUrl);
         for (const assetUrl of dependency.spritesheets) assets.spritesheets.add(assetUrl);
         for (const assetUrl of dependency.textures) assets.textures.add(assetUrl);
     }
 
     return freezeAssetDependencies(assets);
+}
+
+export function resolveCompiledVoiceMatching(input: VoiceMatchingSource, compiled: unknown): undefined | VoiceConventionIndex {
+    const config = readVoiceConvention(ownResourceValue(input.manifest, 'voiceMatching'));
+    if (!config || ownResourceValue(compiled, '$schema') !== 'zerith/compiled-content' || ownResourceValue(compiled, 'compilerVersion') !== 1) return;
+    const admission = ownResourceValue(compiled, 'voiceMatching');
+    if (ownResourceValue(admission, 'directory') !== config.directory || ownResourceValue(admission, 'extension') !== config.extension) return;
+    const paths = ownResourceValue(admission, 'paths');
+    if (!Array.isArray(paths)) return;
+    const index = indexProjectVoices(input, config, paths);
+    if (index?.status !== 'ready') return;
+    const matched = new Set(admittedVoicePaths(index));
+    return matched.size === paths.length && paths.every(path => typeof path === 'string' && matched.has(path)) ? index : undefined;
 }
 
 function addAsset(target: Set<string>, assetUrl: string | undefined): void {
@@ -224,6 +282,10 @@ function addVoiceReference(assets: MutableAssetDependencies, voice: unknown): vo
     addAudioReference(assets, toDialogueVoiceAssetReference(voice));
 }
 
+function admittedVoicePaths(index: Extract<VoiceConventionIndex, { status: 'ready' }>): string[] {
+    return index.entries.flatMap(entry => entry.status === 'matched' ? [entry.assetUrl] : []);
+}
+
 function collectNextScenesByScene(sceneEdges: Array<{ fromScene: string; targetScene: string }>): Record<string, string[]> {
     const grouped: Record<string, Set<string>> = {};
 
@@ -245,6 +307,7 @@ function createMutableAssetDependencies(): MutableAssetDependencies {
     return {
         audio: new Set<string>(),
         audiosheets: new Set<string>(),
+        fonts: new Set<string>(),
         spritesheets: new Set<string>(),
         textures: new Set<string>(),
     };
@@ -253,10 +316,30 @@ function createMutableAssetDependencies(): MutableAssetDependencies {
 function freezeAssetDependencies(assets: MutableAssetDependencies): CompiledAssetDependencies {
     return {
         audio: sortAssets(assets.audio),
+        ...(assets.fonts.size > 0 ? { fonts: sortAssets(assets.fonts) } : {}),
         audiosheets: sortAssets(assets.audiosheets),
         spritesheets: sortAssets(assets.spritesheets),
         textures: sortAssets(assets.textures),
     };
+}
+
+function indexProjectVoices(input: VoiceMatchingSource, config: VoiceConvention, projectFiles: readonly string[]): undefined | VoiceConventionIndex {
+    const localization = LocalizationConfigSchema.safeParse(input.manifest.localization ?? {});
+    const scenes = Object.create(null) as Record<string, readonly unknown[]>;
+    const sceneNamespaces = Object.create(null) as Record<string, string>;
+    for (const [name, scene] of Object.entries(input.scenes)) {
+        const commands = Array.isArray(scene) ? scene : ownResourceValue(scene, 'commands');
+        if (!Array.isArray(commands)) return;
+        scenes[name] = commands;
+        const namespace = ownResourceValue(scene, 'localeNamespace');
+        if (typeof namespace === 'string') sceneNamespaces[name] = namespace;
+    }
+    return buildVoiceConventionIndex(config, voiceConventionSourceUnits({
+        macroNamespaces: localization.success ? localization.data.macroNamespaces : undefined,
+        macros: input.macros,
+        sceneNamespaces,
+        scenes,
+    }), projectFiles);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -287,6 +370,10 @@ function normalizeSceneSource(scene: SceneFile | Script): SceneFile {
     return Array.isArray(scene)
         ? { commands: scene }
         : scene;
+}
+
+function ownResourceValue(value: unknown, key: string): unknown {
+    return value && typeof value === 'object' && !Array.isArray(value) ? Object.getOwnPropertyDescriptor(value, key)?.value : undefined;
 }
 
 function parseCueReference(assetUrl: string | undefined): { cueName: string; sheetUrl: string } | undefined {
@@ -339,6 +426,7 @@ function walkCommand(
 
     if (command.type === 'dialogue') {
         addVoiceReference(assets, command.voice);
+        for (const { assetUrl } of dialogueCueAssets(command.presentation)) addAudioReference(assets, assetUrl);
     }
 
     if (command.type === 'sprite') {

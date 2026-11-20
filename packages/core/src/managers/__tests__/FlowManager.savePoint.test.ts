@@ -61,7 +61,7 @@ describe('dialogue save points', () => {
         release();
         await settle();
         expect(execute).toHaveBeenCalledTimes(2);
-        expect(execute).toHaveBeenLastCalledWith(dialogue);
+        expect(execute).toHaveBeenLastCalledWith(dialogue, expect.objectContaining({ commandType: 'dialogue' }));
         expect(context.execute).toHaveBeenCalledTimes(2);
         expect(context.scenes.currentIndex).toBe(3);
         context.flow.destroy();

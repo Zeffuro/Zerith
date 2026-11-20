@@ -1,11 +1,19 @@
 import type { Sprite, Texture } from 'pixi.js';
 
+import type { ReducedMotionPreference } from '../../runtime/reducedMotion';
+
 interface ActiveAnimation {
-    frameId: number;
+    cancel: () => void;
+    current?: () => boolean;
+    frameId?: number;
+    loop: boolean;
     running: boolean;
 }
 
 interface RunAnimationOptions {
+    canStart?: () => boolean;
+    completed?: () => void;
+    current?: () => boolean;
     id: string;
     loop: boolean;
     speed: number;
@@ -16,30 +24,32 @@ interface RunAnimationOptions {
 
 export class SpriteAnimator {
     private readonly activeAnimations = new Map<string, ActiveAnimation>();
+    private readonly motion?: ReducedMotionPreference;
+
+    constructor(motion?: ReducedMotionPreference) {
+        this.motion = motion;
+    }
+
+    public hasPendingFiniteEffects(): boolean {
+        return [...this.activeAnimations.values()].some(animation => animation.running && !animation.loop && animation.current?.() !== false);
+    }
 
     public async runAnimation(options: RunAnimationOptions): Promise<void> {
-        const { id, loop, speed, sprite, textures, wait } = options;
-        if (textures.length === 0) return;
+        const { canStart, id, loop, textures, wait } = options;
+        if (textures.length === 0 || canStart?.() === false) return;
 
         this.stopAnimation(id);
 
-        const animation: ActiveAnimation = { frameId: 0, running: true };
+        const animation: ActiveAnimation = { cancel: () => {}, current: options.current, loop: wait ? false : loop, running: true };
         this.activeAnimations.set(id, animation);
 
-        if (wait) {
-            await this.playAnimation(sprite, textures, speed, false, animation);
-            return;
-        }
-
-        void this.playAnimation(sprite, textures, speed, loop, animation);
+        const playing = this.playAnimation(options, animation);
+        if (wait) await playing;
     }
 
     public stopAllAnimations(): void {
         for (const animation of this.activeAnimations.values()) {
-            animation.running = false;
-            if (animation.frameId) {
-                cancelAnimationFrame(animation.frameId);
-            }
+            animation.cancel();
         }
 
         this.activeAnimations.clear();
@@ -51,27 +61,42 @@ export class SpriteAnimator {
             return;
         }
 
-        existing.running = false;
-        if (existing.frameId) {
-            cancelAnimationFrame(existing.frameId);
-        }
+        existing.cancel();
         this.activeAnimations.delete(id);
     }
 
-    private playAnimation(
-        sprite: Sprite,
-        textures: Texture[],
-        speed: number,
-        loop: boolean,
-        animation: ActiveAnimation,
-    ): Promise<void> {
+    private playAnimation(options: RunAnimationOptions, animation: ActiveAnimation): Promise<void> {
+        const { canStart, completed, id, speed, sprite, textures } = options;
+        const { loop } = animation;
         return new Promise((resolve) => {
             let frameIndex = 0;
             let lastTime = performance.now();
+            const motionSubscription: { release?: () => void } = {};
+            const cancelFrame = () => {
+                if (animation.frameId !== undefined) cancelAnimationFrame(animation.frameId);
+                animation.frameId = undefined;
+            };
+            const finish = () => {
+                animation.running = false;
+                cancelFrame();
+                motionSubscription.release?.();
+                if (this.activeAnimations.get(id) === animation) this.activeAnimations.delete(id);
+                resolve();
+            };
+            animation.cancel = finish;
 
+            const schedule = () => {
+                if (!animation.running || this.motion?.enabled || animation.frameId !== undefined) return;
+                const frameId = requestAnimationFrame(time => {
+                    if (animation.frameId !== frameId) return;
+                    animation.frameId = undefined;
+                    tick(time);
+                });
+                animation.frameId = frameId;
+            };
             const tick = (time: number) => {
-                if (!animation.running) {
-                    resolve();
+                if (!animation.running || animation.current?.() === false) {
+                    finish();
                     return;
                 }
 
@@ -80,8 +105,8 @@ export class SpriteAnimator {
                     frameIndex++;
                     if (frameIndex >= textures.length) {
                         if (!loop) {
-                            animation.running = false;
-                            resolve();
+                            completed?.();
+                            finish();
                             return;
                         }
                         frameIndex = 0;
@@ -91,12 +116,29 @@ export class SpriteAnimator {
                     lastTime = time;
                 }
 
-                animation.frameId = requestAnimationFrame(tick);
+                schedule();
             };
-
-            sprite.texture = textures[0];
-            animation.frameId = requestAnimationFrame(tick);
+            const applyMotion = () => {
+                if (!animation.running || animation.current?.() === false) {
+                    finish();
+                    return;
+                }
+                if (!this.motion?.enabled) {
+                    lastTime = performance.now();
+                    schedule();
+                    return;
+                }
+                cancelFrame();
+                if (loop) return;
+                sprite.texture = textures.at(-1)!;
+                completed?.();
+                finish();
+            };
+            if (canStart?.() === false) { finish(); return; }
+            if (loop || !this.motion?.enabled) sprite.texture = textures[0];
+            if (!animation.running || canStart?.() === false) { finish(); return; }
+            motionSubscription.release = this.motion?.subscribe(applyMotion);
+            applyMotion();
         });
     }
 }
-

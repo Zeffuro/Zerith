@@ -302,6 +302,10 @@ export function summarizeSceneComposer(
                 activeMacros.delete(name);
                 break;
             }
+            case 'camera': {
+                pushCue({ detail: `${readNumber(node, 'zoom') ?? 1}×`, kind: 'effect', label: 'Camera' });
+                break;
+            }
             case 'choice': {
                 totals.choices += 1;
                 const optionCount = readArray(node, 'options').length;
@@ -355,6 +359,10 @@ export function summarizeSceneComposer(
                     kind: 'scene',
                     label: 'Scene Change',
                 });
+                break;
+            }
+            case 'screen_text': {
+                pushCue({ detail: readString(node, 'text'), kind: 'effect', label: 'Screen Text' });
                 break;
             }
             case 'sfx': {

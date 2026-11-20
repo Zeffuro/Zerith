@@ -1,11 +1,13 @@
 import type { ScriptPath } from '../../utils/scriptPathUtilities';
 import type { GlobalSearchKind, GlobalSearchMatch } from './contracts';
 
+import { isWriterScenePath } from '../sceneDocuments/reader';
 import {
     matchesSearchValue,
     type ResolvedGlobalSearchTextOptions,
     summarizeMatchedText,
 } from './textSearch';
+import { writerReplacementFieldAllowed } from './writerReplacementSource';
 
 export type ScanLeafOptions = {
     basePath: ScriptPath;
@@ -30,7 +32,7 @@ export function scanLeafStrings(matches: GlobalSearchMatch[], options: ScanLeafO
             matchedValue: text,
             path: options.navigationPath,
             preview: summarizeMatchedText(text, options.query, options.textOptions),
-            replaceable: true,
+            replaceable: !isWriterScenePath(options.filePath) || writerReplacementFieldAllowed(options.basePath),
             valuePath: options.basePath,
         });
         return;

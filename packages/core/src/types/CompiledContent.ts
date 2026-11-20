@@ -1,6 +1,7 @@
 export interface CompiledAssetDependencies {
     audio: string[];
     audiosheets: string[];
+    fonts?: string[];
     spritesheets: string[];
     textures: string[];
 }
@@ -38,6 +39,7 @@ export interface CompiledContentManifest {
     locales?: Record<string, CompiledLocaleSummary>;
     scenes: Record<string, CompiledSceneSummary>;
     source: CompiledContentSourceSummary;
+    voiceMatching?: CompiledVoiceMatching;
 }
 
 export interface CompiledContentSourceSummary {
@@ -57,4 +59,10 @@ export interface CompiledSceneSummary {
     localeNamespace?: string;
     nextScenes?: string[];
     schemaVersion?: 1 | 2;
+}
+
+export interface CompiledVoiceMatching {
+    directory: string;
+    extension: string;
+    paths: string[];
 }

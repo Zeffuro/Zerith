@@ -2,12 +2,24 @@ import { describe, expect, it } from 'vitest';
 
 import type { ProjectValidationReport } from '../../../services/projectValidationReport';
 
+import { analyzeReachableChoices } from '../../../services/reachableChoiceTraversal';
 import {
     buildProjectValidationPanelRows,
     summarizeProjectValidationPanelReport,
 } from '../projectValidationPanelModel';
+import { describeRouteCoverage } from '../projectValidationRouteRows';
 
 describe('projectValidationPanelModel', () => {
+    it('keeps actual nested command keys in localization diagnostics and source navigation', () => {
+        const report = createReport();
+        const locale = report.localization.localeReports[0];
+        if (locale.status !== 'ok') throw new Error('Expected locale fixture');
+        locale.missing[0].path = [2, 'onTrue', 0, 'options', 1, 'commands', 0];
+        const row = buildProjectValidationPanelRows(report).find(row => row.id === 'locale-missing-en-0');
+        expect(row?.detail).toBe('intro @ 2.onTrue.0.options.1.commands.0');
+        expect(row?.source).toEqual({ filePath: '/project/scenes/intro.json', path: locale.missing[0].path });
+    });
+
     it('builds validation rows with scene and locale source targets', () => {
         const report = createReport();
 
@@ -60,6 +72,18 @@ describe('projectValidationPanelModel', () => {
             scenes: 2,
             unusedLocaleEntries: 1,
         });
+    });
+
+    it('links a route finding to an exact inline option and shows the branch that reaches it', () => {
+        const report = createReport();
+        report.scenes = [{ commandJsonPath: ['scenes', 'intro', 'commands'], commands: [
+            { options: [{ commands: [{ label: 'end', type: 'goto' }], label: 'Explore' }], type: 'choice' },
+        ], sceneName: 'intro' }];
+        report.reachability = { assetCoverage: 'checked', issues: [], status: 'analyzed', traversal: analyzeReachableChoices({ scenes: report.scenes }) };
+        const row = buildProjectValidationPanelRows(report).find(row => row.title === 'Route reaches missing label “end”');
+        expect(row?.source).toEqual({ filePath: '/project/game.json', jsonPath: ['scenes', 'intro', 'commands', 0, 'options', 0, 'commands', 0] });
+        expect(row?.detail).toContain('intro @ 0.options.0 “Explore”');
+        expect(describeRouteCoverage(report)).toContain('1 of 1 choices reached');
     });
 });
 
@@ -141,6 +165,7 @@ function createReport(): ProjectValidationReport {
         },
         manifestPath: '/project/game.json',
         projectPath: '/project',
+        reachability: { assetCoverage: 'checked', issues: [], status: 'analyzed', traversal: analyzeReachableChoices({ scenes: [{ commands: [], sceneName: 'intro' }] }) },
         scenes: [
             {
                 commands: [],

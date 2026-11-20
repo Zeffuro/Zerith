@@ -1,28 +1,40 @@
-import type { EngineConfig } from '@zeffuro/zerith-core';
+import { type EngineConfig, TOUCH_HOLD_MS, trackTouch } from '@zeffuro/zerith-core';
 
 import { focusable, moveFocus } from './playerShellDom';
 
+const RANGE_KEYS = new Set(['ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp']);
+
 export function installPlayerShellInput(options: {
     back: () => void;
+    canAdvanceTouch: () => boolean;
     canvas: HTMLCanvasElement;
+    gameplayControls?: HTMLElement;
     input: EngineConfig['input'];
+    isBusy: () => boolean;
     isOpen: () => boolean;
     load: () => void;
     next: () => void;
     open: () => void;
     root: HTMLElement;
     save: () => void;
+    touchStage?: HTMLElement | null;
 }): () => void {
-    const { back, canvas, input, isOpen, next, open, root } = options;
+    const { back, canAdvanceTouch, canvas, gameplayControls, input, isBusy, isOpen, next, open, root, touchStage } = options;
     const consumed = new Set<string>();
     const menuKey = input?.menuKey ?? 'Escape';
     const backKeys = input?.backKeys ?? ['Escape'];
+    const confirmKeys = input?.confirmKeys ?? ['Enter', ' '];
+    const upKeys = input?.navigateUpKeys ?? ['ArrowUp', 'w', 'W'];
+    const downKeys = input?.navigateDownKeys ?? ['ArrowDown', 's', 'S'];
     const onKeyDown = (event: KeyboardEvent) => {
         if (consumed.has(event.key)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         const target = event.target as HTMLElement | null;
         if (!isOpen()) {
-            if (target?.closest('input, textarea, select, button, [contenteditable="true"]')) return;
+            if (gameplayControls) {
+                if (target !== canvas && !gameplayControls.contains(target)) return;
+            } else if (target?.closest('input, textarea, select, button, [contenteditable="true"]')) return;
+            if (target?.closest('details') && (RANGE_KEYS.has(event.key) || [' ', 'Enter', 'Tab'].includes(event.key))) return;
             if (event.key === menuKey) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -41,18 +53,21 @@ export function installPlayerShellInput(options: {
             return;
         }
         event.stopImmediatePropagation();
+        if (isBusy()) { event.preventDefault(); return; }
+        if (target instanceof HTMLSelectElement && (RANGE_KEYS.has(event.key) || event.key.length === 1 || event.key === 'Enter')) return;
+        if (target instanceof HTMLInputElement
+            && ((target.type === 'range' && RANGE_KEYS.has(event.key)) || (target.type === 'checkbox' && event.key === ' '))) return;
         if (event.key === menuKey || backKeys.includes(event.key)) {
             event.preventDefault();
             consumed.add(event.key);
             if (!event.repeat) back();
-        } else if ((input?.confirmKeys ?? ['Enter', ' ']).includes(event.key)) {
+        } else if (confirmKeys.includes(event.key)) {
             event.preventDefault();
             consumed.add(event.key);
             if (!event.repeat) (document.activeElement as HTMLElement | null)?.click();
-        } else if ((input?.navigateUpKeys ?? ['ArrowUp', 'w', 'W']).includes(event.key)
-            || (input?.navigateDownKeys ?? ['ArrowDown', 's', 'S']).includes(event.key)) {
+        } else if (upKeys.includes(event.key) || downKeys.includes(event.key)) {
             event.preventDefault();
-            moveFocus(root, (input?.navigateUpKeys ?? ['ArrowUp', 'w', 'W']).includes(event.key) ? -1 : 1);
+            moveFocus(root, upKeys.includes(event.key) ? -1 : 1);
         } else if (event.key === 'Tab') {
             event.preventDefault();
             moveFocus(root, event.shiftKey ? -1 : 1);
@@ -61,13 +76,25 @@ export function installPlayerShellInput(options: {
     const onKeyUp = (event: KeyboardEvent) => {
         if (consumed.delete(event.key)) { event.preventDefault(); event.stopImmediatePropagation(); }
     };
-    const onFocus = (event: FocusEvent) => {
-        if (isOpen() && event.target instanceof Node && !root.contains(event.target)) focusable(root)[0]?.focus();
-    };
     let touchTimer: ReturnType<typeof setTimeout> | undefined;
-    let touchId: number | undefined;
-    let held = false;
+    let activeTouch: {
+        advance: boolean;
+        cancelled: boolean;
+        gesture: ReturnType<typeof trackTouch>;
+        held: boolean;
+        menu?: HTMLButtonElement;
+    } | undefined;
     let suppressTouchClick = false;
+    const cancelTouch = () => {
+        if (!activeTouch) return;
+        activeTouch.cancelled = true;
+        clearTimeout(touchTimer);
+    };
+    const onFocus = (event: FocusEvent) => {
+        if (!isOpen()) return;
+        if (touchStage) cancelTouch();
+        if (!isBusy() && event.target instanceof Node && !root.contains(event.target)) focusable(root)[0]?.focus();
+    };
     const beginPointerGesture = () => { suppressTouchClick = false; };
     const onClick = (event: MouseEvent) => {
         if (!suppressTouchClick || event.detail === 0) return;
@@ -75,25 +102,59 @@ export function installPlayerShellInput(options: {
         event.preventDefault();
         event.stopImmediatePropagation();
     };
+    const beginTouch = (event: PointerEvent, surface: HTMLElement, menu?: HTMLButtonElement) => {
+        if (activeTouch || !event.isPrimary) return;
+        const touch = { advance: canAdvanceTouch(), cancelled: false, gesture: trackTouch(event), held: false, menu };
+        activeTouch = touch;
+        if (event.isTrusted) surface.setPointerCapture(event.pointerId);
+        touchTimer = setTimeout(() => {
+            if (isOpen()) return;
+            touch.held = true;
+            suppressTouchClick = true;
+            open();
+        }, TOUCH_HOLD_MS);
+    };
     const onPointerDown = (event: PointerEvent) => {
         if (isOpen()) return;
         if (event.button === 2) { event.preventDefault(); event.stopImmediatePropagation(); open(); return; }
         if (event.pointerType !== 'touch') return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (touchId !== undefined) return;
-        touchId = event.pointerId;
-        if (event.isTrusted) canvas.setPointerCapture(event.pointerId);
-        held = false;
-        touchTimer = setTimeout(() => { held = true; suppressTouchClick = true; open(); }, 550);
+        beginTouch(event, event.currentTarget as HTMLElement);
+    };
+    const onStagePointerDown = (event: PointerEvent) => {
+        if (isOpen() || event.pointerType !== 'touch') return;
+        if (event.target === touchStage) onPointerDown(event);
+        else if (event.target instanceof HTMLButtonElement && event.target.classList.contains('zerith-story-menu')
+            && gameplayControls?.contains(event.target)) beginTouch(event, event.target, event.target);
+    };
+    const onPointerMove = (event: PointerEvent) => {
+        if (activeTouch?.gesture.pointerId !== event.pointerId || activeTouch.held) return;
+        activeTouch.gesture.move(event);
+        if (activeTouch.gesture.moved) clearTimeout(touchTimer);
     };
     const onPointerUp = (event: PointerEvent) => {
-        if (event.pointerId !== touchId) return;
+        const touch = activeTouch;
+        if (touch?.gesture.pointerId !== event.pointerId) return;
         clearTimeout(touchTimer);
-        touchId = undefined;
+        activeTouch = undefined;
+        if (event.type !== 'pointerup') return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!held && !isOpen() && event.type !== 'pointercancel') next();
+        if (touch.held) return;
+        if (touch.cancelled || isOpen() || !touch.gesture.isStationary(event)) { suppressTouchClick = true; return; }
+        if (touch.gesture.isTap(event)) {
+            if (touch.menu) {
+                suppressTouchClick = true;
+                if (document.elementFromPoint(event.clientX, event.clientY) === touch.menu) {
+                    touch.menu.focus({ preventScroll: true });
+                    touch.menu.click();
+                }
+            } else if (touch.advance && canAdvanceTouch()) next();
+        } else {
+            suppressTouchClick = true;
+            open();
+        }
     };
     let frame = 0;
     let buttons: boolean[] = [];
@@ -103,7 +164,7 @@ export function installPlayerShellInput(options: {
         const gamepad = navigator.getGamepads?.()[0];
         const current = gamepad?.buttons.map(value => value.pressed) ?? [];
         const currentAxes = gamepad?.axes ?? [];
-        if (isOpen() && wasOpen && document.hasFocus()) {
+        if (isOpen() && !isBusy() && wasOpen && document.hasFocus()) {
             const pressed = (index: number) => current[index] && !buttons[index];
             if (pressed(input?.gamepadBackButton ?? 1) || pressed(input?.gamepadMenuButton ?? 9)) back();
             else if (pressed(input?.gamepadConfirmButton ?? 0)) (document.activeElement as HTMLElement | null)?.click();
@@ -130,10 +191,15 @@ export function installPlayerShellInput(options: {
     document.addEventListener('focusin', onFocus);
     document.addEventListener('pointerdown', beginPointerGesture, true);
     document.addEventListener('click', onClick, true);
+    document.addEventListener('pointermove', onPointerMove, true);
     document.addEventListener('pointerup', onPointerUp, true);
     document.addEventListener('pointercancel', onPointerUp, true);
     canvas.addEventListener('contextmenu', preventContext);
     canvas.addEventListener('pointerdown', onPointerDown, true);
+    if (touchStage) {
+        touchStage.addEventListener('pointerdown', onStagePointerDown, true);
+        globalThis.addEventListener('resize', cancelTouch);
+    }
     frame = requestAnimationFrame(poll);
     return () => {
         cancelAnimationFrame(frame);
@@ -144,10 +210,13 @@ export function installPlayerShellInput(options: {
         document.removeEventListener('focusin', onFocus);
         document.removeEventListener('pointerdown', beginPointerGesture, true);
         document.removeEventListener('click', onClick, true);
+        document.removeEventListener('pointermove', onPointerMove, true);
         document.removeEventListener('pointerup', onPointerUp, true);
         document.removeEventListener('pointercancel', onPointerUp, true);
         canvas.removeEventListener('contextmenu', preventContext);
         canvas.removeEventListener('pointerdown', onPointerDown, true);
+        touchStage?.removeEventListener('pointerdown', onStagePointerDown, true);
+        if (touchStage) globalThis.removeEventListener('resize', cancelTouch);
     };
 }
 

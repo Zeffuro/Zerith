@@ -1,3 +1,4 @@
+import type { NarrativeSourceSnapshot } from '../../services/narrativeSourceReveal';
 import type { ScriptPath } from '../../utils/scriptPathUtilities';
 
 export type ScriptViewMode = 'json' | 'timeline';
@@ -9,12 +10,14 @@ export type WorkbenchResourceKind =
     | 'audiosheet'
     | 'characters'
     | 'engineConfig'
+    | 'firstVnGuide'
     | 'gitDiff'
     | 'items'
     | 'json'
     | 'localization'
     | 'macros'
     | 'manifest'
+    | 'narrativeSource'
     | 'script'
     | 'spritesheet'
     | 'text'
@@ -33,18 +36,21 @@ export type WorkbenchTab = {
     gitDiffFilePath?: string;
     gitDiffRepositoryRoot?: string;
     id: string;
+    jsonEditorDraft?: { basis: 'file' | 'projection'; session: object; text: string };
     jsonSelectionPath?: ScriptPath;
     kind: WorkbenchResourceKind;
     localizationFilter?: string;
     localizationInitialLocale?: string;
     localizationInitialNamespace?: string;
     localizationInitialStatus?: string;
+    narrativeSource?: NarrativeSourceSnapshot;
     path: string;
 
     preferredView?: ScriptViewMode;
     savedTextContent?: string;
     textContent?: string;
     title: string;
+    tutorialStep?: number;
 };
 
 export interface WorkbenchTabsSlice {

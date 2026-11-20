@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 async function setup(page) {
     await page.route('**/plugin-ownership.html', route => route.fulfill({ contentType: 'text/html', body: '<html><body><canvas></canvas><button id="run">Run marker</button><output role="status" id="marker">Ready</output></body></html>' }));
@@ -30,6 +31,29 @@ async function setup(page) {
         document.querySelector('#run').onclick = () => { void engine.runCommand({ type: 'ownership.marker' }); };
     });
 }
+
+test('the shipped runtime starter executes an authored marker and unregisters its handler', async ({ page }) => {
+    const source = await readFile(new URL('../../../examples/plugins/runtime-command/index.mjs', import.meta.url), 'utf8');
+    await setup(page);
+    const result = await page.evaluate(async source => {
+        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        try {
+            const { default: plugin, markerCommandType, markerStateKey } = await import(url);
+            const engine = window.pluginEngine;
+            await engine.registerPlugin(plugin);
+            await engine.runCommand({ type: markerCommandType, value: 'Arrival' });
+            const state = engine.getState(markerStateKey);
+            const deactivated = await engine.deactivatePlugin(plugin.manifest.id);
+            const hasHandler = engine.getHandler(markerCommandType) !== undefined;
+            await engine.runCommand({ type: markerCommandType, value: 'Different marker' });
+            return { deactivated, hasHandler, state, afterDeactivation: engine.getState(markerStateKey), activePlugins: engine.getRegisteredPlugins() };
+        } finally {
+            URL.revokeObjectURL(url);
+            window.pluginEngine.destroy();
+        }
+    }, source);
+    expect(result).toEqual({ activePlugins: [], afterDeactivation: 'Arrival', deactivated: true, hasHandler: false, state: 'Arrival' });
+});
 
 for (const order of ['AB', 'BA']) {
     test(`real player dispatch restores live handlers after ${order} unload`, async ({ page }) => {

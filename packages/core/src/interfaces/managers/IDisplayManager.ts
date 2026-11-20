@@ -23,6 +23,8 @@ export interface IDisplayManager extends IBaseManager {
     readonly height: number;
     init(canvas: HTMLCanvasElement): Promise<void>;
     render?(): void;
+    subscribeViewport?(listener: () => void): () => void;
+    readonly viewportScale?: number;
     readonly width: number;
 }
 

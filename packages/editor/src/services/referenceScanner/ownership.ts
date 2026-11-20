@@ -1,6 +1,6 @@
 import type { ProjectState } from '../../store/project/types';
 
-export type ReferenceScannerInputs = Pick<ProjectState,
+export type ReferenceScannerInputs = { sceneDocuments?: ProjectState['sceneDocuments'] } & Pick<ProjectState,
     'characters' | 'items' | 'macros' | 'manifest' | 'projectGeneration' | 'projectPath' | 'scenes' | 'treeRevision'>;
 
 export function createReferenceScanOwnership() {
@@ -25,6 +25,7 @@ export function referenceScannerInputsChanged(current: ReferenceScannerInputs, p
         || current.projectGeneration !== previous.projectGeneration
         || current.projectPath !== previous.projectPath
         || current.scenes !== previous.scenes
+        || current.sceneDocuments !== previous.sceneDocuments
         || current.treeRevision !== previous.treeRevision;
 }
 

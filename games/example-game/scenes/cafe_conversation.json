@@ -1,0 +1,335 @@
+{
+    "$schema": "zerith/scene",
+    "id": "cafe_conversation",
+    "localeNamespace": "scene.cafe_conversation",
+    "schemaVersion": 2,
+    "commands": [
+        {
+            "type": "call",
+            "name": "clear_weather"
+        },
+        {
+            "type": "call",
+            "name": "hide_cast"
+        },
+        {
+            "type": "transition",
+            "action": "fade_out",
+            "duration": 300
+        },
+        {
+            "type": "background",
+            "assetUrl": "/assets/bg/cafe-evening.webp"
+        },
+        {
+            "type": "sprite",
+            "action": "show",
+            "id": "juno",
+            "pose": "normal"
+        },
+        {
+            "type": "sprite",
+            "action": "show",
+            "id": "nora",
+            "pose": "normal"
+        },
+        {
+            "type": "transition",
+            "action": "fade_in",
+            "duration": 450
+        },
+        {
+            "type": "dialogue",
+            "speaker": "Narrator",
+            "text": "The café has stacked its spare chairs. Nora has ordered two cups and touched neither.",
+            "lineId": "scene.cafe_conversation.line.001"
+        },
+        {
+            "type": "dialogue",
+            "speaker": "juno",
+            "text": "You said this was urgent.",
+            "expressionRef": "juno.focused",
+            "lineId": "scene.cafe_conversation.line.002"
+        },
+        {
+            "type": "dialogue",
+            "speaker": "nora",
+            "text": "It was, when I rehearsed it on the way here.",
+            "expressionRef": "nora.thinking",
+            "lineId": "scene.cafe_conversation.line.003"
+        },
+        {
+            "type": "dialogue",
+            "speaker": "Narrator",
+            "text": "She slides a sealed envelope out from under her saucer. Your name is on it.",
+            "lineId": "scene.cafe_conversation.line.004"
+        },
+        {
+            "type": "dialogue",
+            "speaker": "nora",
+            "text": "I wrote this before you left. Then I missed my chance. Then I got very good at missing it.",
+            "expressionRef": "nora.normal",
+            "lineId": "scene.cafe_conversation.line.005"
+        },
+        {
+            "type": "choice",
+            "id": "cafe.first-response",
+            "options": [
+                {
+                    "id": "cafe.give-time",
+                    "label": "Give her time.",
+                    "commands": [
+                        {
+                            "type": "set",
+                            "key": "cafe_patient",
+                            "value": true
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "juno",
+                            "text": "We have until they ask us to leave. Possibly a little longer if we look apologetic.",
+                            "expressionRef": "juno.normal",
+                            "lineId": "scene.cafe_conversation.line.006"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "nora",
+                            "text": "That is an extremely specific amount of time.",
+                            "expressionRef": "nora.happy",
+                            "lineId": "scene.cafe_conversation.line.007"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "Narrator",
+                            "text": "Her shoulders drop. Only a fraction, but enough to see.",
+                            "lineId": "scene.cafe_conversation.line.008"
+                        }
+                    ],
+                    "labelId": "cafe.give-time.label"
+                },
+                {
+                    "id": "cafe.admit-nerves",
+                    "label": "Admit you were nervous too.",
+                    "commands": [
+                        {
+                            "type": "set",
+                            "key": "cafe_patient",
+                            "value": false
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "juno",
+                            "text": "I walked past the door twice. I thought you might have changed your mind.",
+                            "expressionRef": "juno.thinking",
+                            "lineId": "scene.cafe_conversation.line.009"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "nora",
+                            "text": "I watched you do it. I thought you were checking the street number.",
+                            "expressionRef": "nora.open",
+                            "lineId": "scene.cafe_conversation.line.010"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "juno",
+                            "text": "I was hoping that was what it looked like.",
+                            "expressionRef": "juno.normal",
+                            "lineId": "scene.cafe_conversation.line.011"
+                        }
+                    ],
+                    "labelId": "cafe.admit-nerves.label"
+                }
+            ]
+        },
+        {
+            "type": "dialogue",
+            "speaker": "nora",
+            "text": "I was angry you left without saying goodbye. The letter says that, in several inventive ways.",
+            "expressionRef": "nora.thinking",
+            "lineId": "scene.cafe_conversation.line.012"
+        },
+        {
+            "type": "dialogue",
+            "speaker": "juno",
+            "text": "Was?",
+            "expressionRef": "juno.focused",
+            "lineId": "scene.cafe_conversation.line.013"
+        },
+        {
+            "type": "dialogue",
+            "speaker": "nora",
+            "text": "I am still deciding about the tense.",
+            "expressionRef": "nora.normal",
+            "lineId": "scene.cafe_conversation.line.014"
+        },
+        {
+            "type": "dialogue",
+            "speaker": "Narrator",
+            "text": "There are a hundred clever answers. For once, none of them seem useful.",
+            "backlogVisibility": "hide",
+            "lineId": "scene.cafe_conversation.line.015"
+        },
+        {
+            "type": "choice",
+            "id": "cafe.letter",
+            "options": [
+                {
+                    "id": "cafe.read-letter",
+                    "label": "Ask to read the letter.",
+                    "commands": [
+                        {
+                            "type": "set",
+                            "key": "cafe_read_letter",
+                            "value": true
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "juno",
+                            "text": "May I read it? All of it. Even the inventive parts.",
+                            "expressionRef": "juno.normal",
+                            "lineId": "scene.cafe_conversation.line.016"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "nora",
+                            "text": "Especially those. They took work.",
+                            "expressionRef": "nora.happy",
+                            "lineId": "scene.cafe_conversation.line.017"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "Narrator",
+                            "text": "The paper is soft along the folds. Halfway down, the anger runs out and becomes a list of things she wanted to tell you.",
+                            "lineId": "scene.cafe_conversation.line.018"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "juno",
+                            "text": "I would like to hear the rest of these.",
+                            "expressionRef": "juno.thinking",
+                            "lineId": "scene.cafe_conversation.line.019"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "nora",
+                            "text": "You can start by answering your messages.",
+                            "expressionRef": "nora.happy",
+                            "lineId": "scene.cafe_conversation.line.020"
+                        }
+                    ],
+                    "labelId": "cafe.read-letter.label"
+                },
+                {
+                    "id": "cafe.listen",
+                    "label": "Let her say it in her own words.",
+                    "commands": [
+                        {
+                            "type": "set",
+                            "key": "cafe_read_letter",
+                            "value": false
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "juno",
+                            "text": "You can keep the letter. I would rather listen to you now.",
+                            "expressionRef": "juno.normal",
+                            "lineId": "scene.cafe_conversation.line.021"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "nora",
+                            "text": "That version has fewer edits.",
+                            "expressionRef": "nora.thinking",
+                            "lineId": "scene.cafe_conversation.line.022"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "juno",
+                            "text": "I can manage a rough draft.",
+                            "expressionRef": "juno.normal",
+                            "lineId": "scene.cafe_conversation.line.023"
+                        },
+                        {
+                            "type": "dialogue",
+                            "speaker": "nora",
+                            "text": "Then: I missed you. And I would rather not have to do it again.",
+                            "expressionRef": "nora.normal",
+                            "lineId": "scene.cafe_conversation.line.024"
+                        }
+                    ],
+                    "labelId": "cafe.listen.label"
+                }
+            ]
+        },
+        {
+            "type": "background",
+            "assetUrl": "/assets/bg/cafe-night.webp"
+        },
+        {
+            "type": "if",
+            "key": "cafe_patient",
+            "op": "eq",
+            "value": true,
+            "onTrue": [
+                {
+                    "type": "dialogue",
+                    "speaker": "nora",
+                    "text": "Thank you for letting me get there slowly.",
+                    "expressionRef": "nora.happy",
+                    "lineId": "scene.cafe_conversation.line.025"
+                }
+            ],
+            "onFalse": [
+                {
+                    "type": "dialogue",
+                    "speaker": "nora",
+                    "text": "Next time, come through the door on the first try.",
+                    "expressionRef": "nora.happy",
+                    "lineId": "scene.cafe_conversation.line.026"
+                }
+            ]
+        },
+        {
+            "type": "dialogue",
+            "speaker": "juno",
+            "text": "Next time. I like that.",
+            "expressionRef": "juno.normal",
+            "lineId": "scene.cafe_conversation.line.027"
+        },
+        {
+            "type": "dialogue",
+            "speaker": "Narrator",
+            "text": "Someone switches off the sign outside. The cups are finally empty.",
+            "lineId": "scene.cafe_conversation.line.028"
+        },
+        {
+            "type": "choice",
+            "id": "cafe.afterwards",
+            "options": [
+                {
+                    "id": "cafe.replay",
+                    "label": "Stay a little longer (replay).",
+                    "commands": [
+                        {
+                            "type": "jump",
+                            "to": "cafe_conversation"
+                        }
+                    ],
+                    "labelId": "cafe.replay.label"
+                },
+                {
+                    "id": "cafe.return",
+                    "label": "Return to the showcase.",
+                    "commands": [
+                        {
+                            "type": "jump",
+                            "to": "intro"
+                        }
+                    ],
+                    "labelId": "cafe.return.label"
+                }
+            ]
+        }
+    ]
+}

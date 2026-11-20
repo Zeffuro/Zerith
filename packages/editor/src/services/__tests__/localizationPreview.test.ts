@@ -24,6 +24,15 @@ const bundle: LocaleBundle = {
 };
 
 describe('localizationPreview', () => {
+    it('keeps all plugin payload children untouched while translating known branches', () => {
+        const line = { lineId: 'intro.001', speaker: '', text: 'Hello.', type: 'dialogue' };
+        const payload = { body: [line], commands: [line], onFalse: [line], onTrue: [line], options: [{ commands: [line], label: 'Pick', labelId: 'intro.pick.label' }], type: 'plugin.data' };
+        const script = [payload, { body: [{ onTrue: [line], type: 'if' }], type: 'for' }];
+        const localized = localizeScriptForPreview(script, bundle, 'scene.intro');
+        expect(localized[0]).toEqual(payload);
+        expect(localized[1]).toMatchObject({ body: [{ onTrue: [{ text: 'Bonjour.' }] }] });
+        expect(script[1]).toMatchObject({ body: [{ onTrue: [{ text: 'Hello.' }] }] });
+    });
     it('localizes nested dialogue commands without mutating the source script', () => {
         const script: Script = [
             { lineId: 'intro.001', speaker: 'aria', text: 'Hello.', type: 'dialogue' },
@@ -66,5 +75,12 @@ describe('localizationPreview', () => {
             bundle: undefined,
             locale: undefined,
         });
+        expect(resolvePreviewLocaleBundle({ fr: bundle }, 'constructor', 'fr')).toEqual({ bundle, locale: 'fr' });
+        expect(resolvePreviewLocaleBundle({}, 'toString', 'constructor')).toEqual({ bundle: undefined, locale: undefined });
     });
+});
+
+it('keeps the source selector distinct from a valid __source__ locale ID', () => {
+    expect(resolvePreviewLocaleBundle({ __source__: bundle }, '__source__')).toEqual({ bundle, locale: '__source__' });
+    expect(resolvePreviewLocaleBundle({ __source__: bundle }, SOURCE_PREVIEW_LOCALE, '__source__')).toEqual({ bundle: undefined, locale: undefined });
 });

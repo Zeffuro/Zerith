@@ -2,7 +2,9 @@ import type { BaseCommand, LocaleBundle, SceneMap, Script } from '@zeffuro/zerit
 
 import { resolveLocalizedText } from '@zeffuro/zerith-core/utils/Localization';
 
-export const SOURCE_PREVIEW_LOCALE = '__source__';
+import { ownLocalizationValue } from './localizationRecords';
+
+export const SOURCE_PREVIEW_LOCALE = '';
 
 export function localizeSceneMapForPreview(
     scenes: SceneMap,
@@ -14,7 +16,7 @@ export function localizeSceneMapForPreview(
     return Object.fromEntries(
         Object.entries(scenes).map(([sceneName, script]) => [
             sceneName,
-            localizeScriptForPreview(script, bundle, sceneNamespaces[sceneName] ?? toDefaultSceneNamespace(sceneName)),
+            localizeScriptForPreview(script, bundle, ownLocalizationValue(sceneNamespaces, sceneName) ?? toDefaultSceneNamespace(sceneName)),
         ]),
     );
 }
@@ -34,16 +36,16 @@ export function resolvePreviewLocaleBundle(
     defaultLocale?: string,
 ): { bundle: LocaleBundle | undefined; locale: string | undefined } {
     const explicitLocale = previewLocale?.trim();
-    if (explicitLocale === SOURCE_PREVIEW_LOCALE) {
+    if (previewLocale === SOURCE_PREVIEW_LOCALE) {
         return { bundle: undefined, locale: undefined };
     }
 
-    if (explicitLocale && locales[explicitLocale]) {
+    if (explicitLocale && Object.hasOwn(locales, explicitLocale) && locales[explicitLocale]) {
         return { bundle: locales[explicitLocale], locale: explicitLocale };
     }
 
     const fallbackLocale = defaultLocale?.trim();
-    if (fallbackLocale && locales[fallbackLocale]) {
+    if (fallbackLocale && Object.hasOwn(locales, fallbackLocale) && locales[fallbackLocale]) {
         return { bundle: locales[fallbackLocale], locale: fallbackLocale };
     }
 
@@ -68,12 +70,14 @@ function localizeCommand(command: BaseCommand, bundle: LocaleBundle, namespace: 
         }) ?? next.text;
     }
 
-    localizeNestedCommandArray(next, 'commands', bundle, namespace);
-    localizeNestedCommandArray(next, 'onFalse', bundle, namespace);
-    localizeNestedCommandArray(next, 'onTrue', bundle, namespace);
-    localizeNestedCommandArray(next, 'body', bundle, namespace);
+    if (next.type === 'block') localizeNestedCommandArray(next, 'commands', bundle, namespace);
+    if (next.type === 'if') {
+        localizeNestedCommandArray(next, 'onFalse', bundle, namespace);
+        localizeNestedCommandArray(next, 'onTrue', bundle, namespace);
+    }
+    if (next.type === 'for' || next.type === 'while') localizeNestedCommandArray(next, 'body', bundle, namespace);
 
-    if (Array.isArray(next.options)) {
+    if (next.type === 'choice' && Array.isArray(next.options)) {
         const options = next.options as unknown[];
         next.options = options.map((option): unknown => {
             if (!isRecord(option)) return option;

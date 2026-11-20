@@ -1,6 +1,7 @@
 import { Container, HTMLText, Text } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createEventBusMock } from '../../test-utils/audioHarness';
 import { createFlowManagerHarness, flushAsync } from '../../test-utils/flowManagerHarness';
 import { waitCommand } from '../../test-utils/scriptBuilders';
 import { createDefaultSystemState } from '../../types';
@@ -15,7 +16,7 @@ function fixture(instant = false) {
     const handler = new DialogueHandler(
         {} as never, {} as never, {} as never,
         { getLayer: (name: keyof typeof layers) => layers[name], height: 720, width: 1280 } as never,
-        {} as never, context.flow, history as never, { warn: vi.fn() } as never, state as never,
+        createEventBusMock(), context.flow, history as never, { warn: vi.fn() } as never, state as never,
         { messageStyle: { fontSize: 24 }, nameStyle: { fontSize: 28 }, typewriterSpeed: 0 },
     );
     context.flow.registerHandler(handler);

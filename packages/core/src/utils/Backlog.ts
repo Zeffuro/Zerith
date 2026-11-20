@@ -63,22 +63,24 @@ export function collectDialogueBacklogEntries(
 
 function visitCommands(
     commands: BaseCommand[],
-    basePath: number[],
-    visitor: (command: BaseCommand, path: number[]) => void,
+    basePath: (number | string)[],
+    visitor: (command: BaseCommand, path: (number | string)[]) => void,
 ): void {
     for (const [index, command] of commands.entries()) {
         const path = [...basePath, index];
         visitor(command, path);
 
         const nested = command as CommandWithNestedScripts;
-        visitNestedCommands(nested.commands, [...path, 0], visitor);
-        visitNestedCommands(nested.onFalse, [...path, 1], visitor);
-        visitNestedCommands(nested.onTrue, [...path, 2], visitor);
-        visitNestedCommands(nested.body, [...path, 3], visitor);
+        if (command.type === 'block') visitNestedCommands(nested.commands, [...path, 'commands'], visitor);
+        if (command.type === 'if') {
+            visitNestedCommands(nested.onFalse, [...path, 'onFalse'], visitor);
+            visitNestedCommands(nested.onTrue, [...path, 'onTrue'], visitor);
+        }
+        if (command.type === 'for' || command.type === 'while') visitNestedCommands(nested.body, [...path, 'body'], visitor);
 
-        if (Array.isArray(nested.options)) {
+        if (command.type === 'choice' && Array.isArray(nested.options)) {
             for (const [optionIndex, option] of nested.options.entries()) {
-                visitNestedCommands(option.commands, [...path, 4, optionIndex], visitor);
+                visitNestedCommands(option.commands, [...path, 'options', optionIndex, 'commands'], visitor);
             }
         }
     }
@@ -86,8 +88,8 @@ function visitCommands(
 
 function visitNestedCommands(
     commands: BaseCommand[] | undefined,
-    path: number[],
-    visitor: (command: BaseCommand, path: number[]) => void,
+    path: (number | string)[],
+    visitor: (command: BaseCommand, path: (number | string)[]) => void,
 ): void {
     if (!commands) return;
     visitCommands(commands, path, visitor);

@@ -8,6 +8,39 @@ import { createDefaultSystemState } from '../../../types';
 import { SpriteStateSerializer } from '../SpriteStateSerializer';
 
 describe('SpriteStateSerializer', () => {
+    it.each(['__proto__', 'constructor', 'toString', 'hidden'])('ignores inherited %s reads and mutations', (id) => {
+        const get = vi.fn(() => { throw new Error('Inherited sprite'); });
+        const state = { system: createDefaultSystemState() } as IStateManager;
+        Object.setPrototypeOf(state.system.sprites, Object.defineProperty({}, id, { get }));
+        const serializer = new SpriteStateSerializer(state, vi.fn());
+        expect(serializer.getSprite(id)).toBeUndefined();
+        serializer.saveMove(id, { x: 2, y: 3 });
+        serializer.savePose(id, { pose: 'smile' });
+        serializer.saveAnimation(id, 'wave');
+        serializer.removeSprite(id);
+        expect(get).not.toHaveBeenCalled();
+        expect(Object.hasOwn(state.system.sprites, id)).toBe(false);
+    });
+
+    it.each(['__proto__', 'constructor', 'toString'])('preserves own %s through show, mutations, serialization and removal', (id) => {
+        const set = vi.fn(() => { throw new Error('Inherited sprite setter'); });
+        const state = { system: createDefaultSystemState() } as IStateManager;
+        Object.setPrototypeOf(state.system.sprites, Object.defineProperty({}, id, { set }));
+        const serializer = new SpriteStateSerializer(state, vi.fn());
+        serializer.saveShownSprite(id, { pose: 'normal', x: 1, y: 2 });
+        serializer.saveMove(id, { x: 3, y: 4 });
+        serializer.savePose(id, { pose: 'smile' });
+        serializer.saveAnimation(id, 'wave');
+        expect(serializer.getSprite(id)).toMatchObject({ animation: 'wave', pose: 'smile', x: 3, y: 4 });
+        const slotText = JSON.stringify(state.system);
+        const saved = JSON.parse(slotText) as SaveState['system'];
+        expect(Object.hasOwn(saved.sprites, id)).toBe(true);
+        expect(saved.sprites[id]).toMatchObject({ animation: 'wave', pose: 'smile', x: 3, y: 4 });
+        serializer.removeSprite(id);
+        expect(serializer.getSprite(id)).toBeUndefined();
+        expect(set).not.toHaveBeenCalled();
+    });
+
     it('restores saved ratio placement and sizing instead of fixed pixels and scales', () => {
         const commands: SpriteCommand[] = [];
         const state = {

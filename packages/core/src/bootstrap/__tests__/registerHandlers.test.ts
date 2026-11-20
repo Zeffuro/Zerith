@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { EventBus } from '../../managers/EventBus';
 import { registerHandlers } from '../registerHandlers';
 
 describe('registerHandlers', () => {
     it('passes accessibility runtime settings into the dialogue handler', () => {
         const registeredHandlers: unknown[] = [];
         const announceDialogue = vi.fn();
+        const events = new EventBus();
 
         const result = registerHandlers({
             accessibility: {
@@ -20,12 +22,7 @@ describe('registerHandlers', () => {
             audio: {},
             characters: {},
             display: {},
-            events: {
-                emit: vi.fn(),
-                off: vi.fn(),
-                on: vi.fn(),
-                once: vi.fn(),
-            },
+            events,
             evidence: {},
             flow: {
                 registerHandlers: (handlers: unknown[]) => {
@@ -59,5 +56,13 @@ describe('registerHandlers', () => {
         expect(result.dialogueHandler.getMarkupMode()).toBe('plain');
         expect(result.dialogueHandler.getTypewriterSpeed()).toBe(60);
         expect(registeredHandlers).toContain(result.dialogueHandler);
+        events.emit('presentation:description', 'A red light blinks.', () => true);
+        expect(announceDialogue).toHaveBeenLastCalledWith({ captions: true, kind: 'visual-description', selfVoicing: true, speaker: '', text: 'A red light blinks.' });
+        result.dialogueHandler.setCaptionsEnabled(false);
+        events.emit('presentation:description', 'The light goes dark.', () => true);
+        expect(announceDialogue).toHaveBeenLastCalledWith({ captions: false, kind: 'visual-description', selfVoicing: true, speaker: '', text: 'The light goes dark.' });
+        result.dialogueHandler.setSelfVoicingEnabled(false);
+        events.emit('presentation:description', 'The door opens.', () => true);
+        expect(announceDialogue).toHaveBeenCalledTimes(2);
     });
 });

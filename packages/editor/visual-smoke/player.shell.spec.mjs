@@ -5,7 +5,17 @@ const shell = page => page.locator('.zerith-player-shell');
 const dialogue = page => page.locator('[role="status"]').filter({ hasText: firstLine });
 
 async function setup(page, options = {}) {
-    await page.addInitScript(({ native }) => {
+    await page.addInitScript(({ android, native }) => {
+        if (android) {
+            let reply;
+            globalThis.zerithAndroidSaves = {
+                addEventListener(_type, listener) { reply = listener; },
+                postMessage(message) {
+                    const { id, op } = JSON.parse(message);
+                    queueMicrotask(() => reply({ data: JSON.stringify({ id, ok: op === 'list', value: [] }) }));
+                },
+            };
+        }
         if (!native) return;
         globalThis.windowProbe = { calls: [], fail: false, fullscreen: false };
         globalThis.__ZERITH_DESKTOP__ = { gameId: 'games.eveningshift.g123456789abc', height: 720, title: 'Evening Shift', width: 1280 };
@@ -18,7 +28,7 @@ async function setup(page, options = {}) {
             }
             return { fullscreen: probe.fullscreen, height: 720, maximized: false, width: 1280 };
         } };
-    }, { native: options.native });
+    }, { android: options.android, native: options.native });
     await page.route('**/engine.config.json', async route => {
         const response = await route.fetch();
         const config = await response.json();
@@ -133,7 +143,7 @@ test('settings persist per game, update live text and reset to authored defaults
     const textSize = shell(page).getByRole('slider', { name: 'Text size' });
     await textSize.focus();
     await page.keyboard.press('End');
-    await expect(textSize).toHaveValue('40');
+    await expect(textSize).toHaveValue('72');
     await shell(page).getByRole('button', { name: 'Back', exact: true }).click();
     await shell(page).getByRole('button', { name: 'Resume', exact: true }).click();
     await expect(dialogue(page)).toHaveCount(1);
@@ -188,8 +198,28 @@ test('touch hold and right-click open pause with no permanent button', async ({ 
     await start(page);
     const touch = await page.context().newCDPSession(page);
     const bounds = await page.locator('canvas').boundingBox();
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }] });
+    const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [center] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...center, x: center.x + 42 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [center] });
+    await page.waitForTimeout(670);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(shell(page)).toBeHidden();
+    await expect(dialogue(page)).toHaveCount(1);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [center] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...center, x: center.x + 4 }] });
     await expect(shell(page).getByRole('heading', { name: 'Paused' })).toBeVisible();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(shell(page).getByRole('heading', { name: 'Paused' })).toBeVisible();
+    await shell(page).getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect(dialogue(page)).toHaveCount(1);
+    await page.evaluate(() => {
+        const schedule = globalThis.setTimeout;
+        globalThis.setTimeout = (callback, delay, ...args) => schedule(callback, delay === 550 ? 2500 : delay, ...args);
+    });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [center] });
+    await page.waitForTimeout(670);
+    await expect(shell(page)).toBeHidden();
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(shell(page).getByRole('heading', { name: 'Paused' })).toBeVisible();
     await shell(page).getByRole('button', { name: 'Resume', exact: true }).click();
@@ -199,6 +229,206 @@ test('touch hold and right-click open pause with no permanent button', async ({ 
     await expect(dialogue(page)).toHaveCount(1);
 });
 
+test('a touch choice selects on release, and a hold opens pause without choosing', async ({ page }) => {
+    const choose = 'Read the letter';
+    const branch = 'The letter was meant for you.';
+    const line = text => ({ instant: true, speaker: '', text, type: 'dialogue' });
+    await page.route('**/scenes/intro.json', route => route.fulfill({ json: [line(firstLine), {
+        options: [{ commands: [line(branch), line('A note falls out.')], label: choose }, { label: 'Leave it closed' }],
+        type: 'choice',
+    }] }));
+    await setup(page);
+    await start(page);
+    await page.getByRole('button', { exact: true, name: 'Continue story' }).press('Enter');
+    const firstChoice = page.getByRole('button', { exact: true, name: choose });
+    await expect(firstChoice).toBeVisible();
+    const touch = await page.context().newCDPSession(page);
+    const bounds = await page.locator('canvas').boundingBox();
+    const target = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 - 24 };
+    const down = () => touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [target] });
+    const up = () => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    await down();
+    await expect(shell(page).getByRole('heading', { name: 'Paused' })).toBeVisible();
+    await up();
+    await shell(page).getByRole('button', { exact: true, name: 'Resume' }).click();
+    await expect(firstChoice).toBeVisible();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [target] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...target, x: target.x + 42 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [target] });
+    await up();
+    await expect(firstChoice).toBeVisible();
+    await down();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await expect(firstChoice).toBeVisible();
+
+    await down();
+    await page.keyboard.press('Escape');
+    await expect(shell(page).getByRole('heading', { name: 'Paused' })).toBeVisible();
+    await up();
+    await shell(page).getByRole('button', { exact: true, name: 'Resume' }).click();
+    await expect(firstChoice).toBeVisible();
+
+    await down();
+    await up();
+    await expect(page.getByRole('status').filter({ hasText: branch })).toHaveCount(1);
+    await expect(firstChoice).toHaveCount(0);
+    await touch.detach();
+});
+
+test('Android menu icon and picture gutters work around rotation and choices', async ({ page }) => {
+    const secondLine = 'The train is almost here.';
+    const choose = 'Read the letter';
+    const line = text => ({ instant: true, speaker: '', text, type: 'dialogue' });
+    await page.route('**/scenes/intro.json', route => route.fulfill({ json: [line(firstLine), line(secondLine), {
+        options: [{ commands: [line('The letter was meant for you.')], label: choose }, { label: 'Leave it closed' }],
+        type: 'choice',
+    }] }));
+    await page.setViewportSize({ height: 844, width: 390 });
+    await setup(page, { android: true });
+    await expect(shell(page).getByText(/Tap the menu icon/)).toBeVisible();
+    await shell(page).getByRole('button', { exact: true, name: 'Settings' }).click();
+    const settingsGroups = shell(page).locator('.zerith-shell-setting-group');
+    await expect(settingsGroups.locator(':scope > h3')).toHaveText(['Audio', 'Text', 'Accessibility', 'Display']);
+    const layout = await settingsGroups.evaluateAll(groups => groups.map(group => ({
+        border: getComputedStyle(group).borderTopWidth,
+        x: group.getBoundingClientRect().x,
+    })));
+    expect(layout).toEqual(Array.from({ length: 4 }, () => ({ border: '1px', x: layout[0].x })));
+    await shell(page).getByRole('button', { exact: true, name: 'Back' }).click();
+    await start(page);
+
+    const touch = await page.context().newCDPSession(page);
+    const down = point => touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    const up = () => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const tap = async point => { await down(point); await up(); };
+    const center = async locator => {
+        const rect = await locator.boundingBox();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    };
+    const advance = page.getByRole('button', { exact: true, name: 'Continue story' });
+    const menu = page.getByRole('button', { exact: true, name: 'Game menu' });
+    const resume = shell(page).getByRole('button', { exact: true, name: 'Resume' });
+    const stage = page.locator('#game-container');
+    const canvas = page.locator('canvas');
+
+    const portrait = await canvas.boundingBox();
+    const gutter = { x: 195, y: (portrait.y + portrait.height + (await stage.boundingBox()).height) / 2 };
+    await down(gutter);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...gutter, x: 235 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [gutter] });
+    await up();
+    await expect(dialogue(page)).toHaveCount(1);
+    await tap(gutter);
+    await expect(page.getByRole('status').filter({ hasText: secondLine })).toHaveCount(1);
+
+    await page.setViewportSize({ height: 390, width: 844 });
+    await expect.poll(async () => (await canvas.boundingBox()).x).toBeGreaterThan(16);
+    const picture = await canvas.boundingBox();
+    const menuBounds = await menu.boundingBox();
+    expect(picture.height).toBe(390);
+    await expect(advance).toHaveCSS('clip-path', 'inset(50%)');
+    expect(menuBounds).toEqual({ height: 46, width: 46, x: 790, y: 8 });
+    expect(await menu.locator('.zerith-button-art').evaluate(node => getComputedStyle(node, '::before').maskImage)).toContain('bars.svg');
+    const menuTarget = await center(menu);
+    await down(menuTarget);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...menuTarget, x: menuTarget.x - 40 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [menuTarget] });
+    await up();
+    await expect(page.getByRole('status').filter({ hasText: secondLine })).toHaveCount(1);
+    await tap(await center(menu));
+    await expect(resume).toBeVisible();
+    await expect(menu).toBeHidden();
+    await shell(page).getByRole('button', { exact: true, name: 'Settings' }).click();
+    const uiScale = shell(page).getByRole('slider', { name: 'UI scale' });
+    await uiScale.press('End');
+    await expect(uiScale).toHaveValue('2');
+    await shell(page).getByRole('checkbox', { name: 'High contrast' }).check();
+    await shell(page).getByRole('button', { exact: true, name: 'Back' }).click();
+    await resume.scrollIntoViewIfNeeded();
+    await tap(await center(resume));
+    await expect(menu).toBeFocused();
+    expect(await menu.boundingBox()).toEqual(menuBounds);
+    await expect(menu).toHaveCSS('border-top-color', 'rgb(255, 255, 255)');
+    await tap(await center(canvas));
+    await expect(advance).toHaveAttribute('aria-disabled', 'true');
+
+    const sideGutter = { x: 12, y: 150 };
+    await tap(sideGutter);
+    await expect(advance).toHaveAttribute('aria-disabled', 'true');
+    await down(sideGutter);
+    await expect(resume).toBeVisible();
+    await up();
+    await tap(await center(resume));
+    const firstChoice = page.getByRole('button', { exact: true, name: choose });
+    await expect(firstChoice).toBeVisible();
+    await firstChoice.press('Enter');
+    await expect(page.getByRole('status').filter({ hasText: 'The letter was meant for you.' })).toHaveCount(1);
+    await touch.detach();
+});
+
+test('player button art preserves labels and uses each fallback while custom images load or fail', async ({ page }) => {
+    const backRequested = Promise.withResolvers();
+    const failBack = Promise.withResolvers();
+    await page.route('**/assets/back.png', async route => {
+        backRequested.resolve();
+        await failBack.promise;
+        await route.fulfill({ status: 404 });
+    });
+    await page.route('**/assets/green%20gear.svg', route => route.fulfill({
+        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#32cc75"/></svg>',
+        contentType: 'image/svg+xml',
+    }));
+    await page.route('**/assets/menu.png', route => route.fulfill({
+        body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lRUAAAAASUVORK5CYII=', 'base64'),
+        contentType: 'image/png',
+    }));
+    const button = name => shell(page).getByRole('button', { exact: true, name });
+    const gear = button('Preferences').locator('.zerith-button-art');
+    const back = button('Back').locator('.zerith-button-art');
+    const mask = node => getComputedStyle(node, '::before').maskImage;
+
+    try {
+        await setup(page, {
+            android: true,
+            player: { actionLabels: { settings: 'Preferences' }, buttonArt: {
+                back: 'assets/back.png', menu: 'assets/menu.png', settings: 'assets/green gear.svg',
+            } },
+        });
+        await expect(button('Preferences')).toHaveText('Preferences');
+        await expect(gear).toHaveAttribute('aria-hidden', 'true');
+        await expect(gear.locator('img')).toHaveCSS('visibility', 'visible');
+        await expect(gear.locator('img')).toHaveAttribute('src', /\/assets\/green%20gear\.svg$/u);
+        await button('Preferences').press('Enter');
+        await backRequested.promise;
+        await expect(button('Back')).toBeFocused();
+        await expect(back.locator('img')).toHaveCSS('visibility', 'hidden');
+        await expect.poll(() => back.evaluate(mask)).toContain('arrow-left.svg');
+        expect(await back.evaluate(node => getComputedStyle(node, '::before').visibility)).toBe('visible');
+        failBack.resolve();
+        await expect(back.locator('img')).toHaveCount(0);
+        await expect(button('Back')).toBeFocused();
+        await button('Back').press('Enter');
+        await expect(button('Preferences')).toBeFocused();
+
+        await start(page);
+        const menu = page.getByRole('button', { exact: true, name: 'Game menu' });
+        await expect(menu.locator('img')).toHaveCSS('visibility', 'visible');
+        await expect(menu.locator('img')).toHaveCSS('pointer-events', 'none');
+        const touch = await page.context().newCDPSession(page);
+        const menuRect = await menu.boundingBox();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+            { x: menuRect.x + menuRect.width / 2, y: menuRect.y + menuRect.height / 2 },
+        ] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await expect(button('Resume')).toBeVisible();
+        await button('Resume').click();
+        await expect(menu).toBeFocused();
+        await touch.detach();
+    } finally {
+        failBack.resolve();
+    }
+});
 
 test('gamepad menus handle focus, confirm, back and held buttons on resume', async ({ page }) => {
     await page.addInitScript(() => {

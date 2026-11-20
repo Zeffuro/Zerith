@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 
+import { isWriterScenePath } from '../services/sceneDocuments/reader';
 import { scriptMatchesSavedBaseline } from '../services/scriptSavedBaseline';
 import { serializeMacroEntries, serializeSceneCommands, visualTabSourceText } from '../services/visualWorkbenchContent';
 import { useProjectStore } from '../store/storeBootstrap';
@@ -22,6 +23,7 @@ export function useScriptDirtyTracking() {
             previousActiveFileReference.current = undefined;
             return;
         }
+        if (isWriterScenePath(activeFile)) return;
 
         const session = `${projectGeneration}:${activeFile}:${editingAllMacrosFile}`;
         const signature = JSON.stringify(editingAllMacrosFile ? macroEntries : rootScript);

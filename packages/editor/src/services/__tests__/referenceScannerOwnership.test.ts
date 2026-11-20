@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
     collect: vi.fn<() => Promise<void>>(),
     inventory: vi.fn<() => Promise<string[]>>(),
-    project: { projectPath: '/A' },
+    project: { projectPath: '/A', sceneDocuments: {}, scenePaths: {} },
     setSnapshot: vi.fn(),
 }));
 vi.mock('../../store/storeBootstrap', () => ({ useProjectStore: { getState: () => mocks.project } }));
@@ -27,7 +27,7 @@ describe('owned reference refresh publication', () => {
         vi.resetAllMocks();
         mocks.collect.mockImplementation(() => Promise.resolve());
         mocks.inventory.mockResolvedValue(['/assets/tone.wav']);
-        mocks.project = { projectPath: '/A' };
+        mocks.project = { projectPath: '/A', sceneDocuments: {}, scenePaths: {} };
     });
 
     it('publishes a current reference result and inventory', async () => {
@@ -48,7 +48,7 @@ describe('owned reference refresh publication', () => {
         mocks.collect.mockReturnValueOnce(pending.promise);
         const run = refreshReferenceScannerState(() => current);
         current = false;
-        mocks.project = { projectPath: '/B' };
+        mocks.project = { projectPath: '/B', sceneDocuments: {}, scenePaths: {} };
         pending.resolve(); await run;
         expect(mocks.setSnapshot).not.toHaveBeenCalled();
     });

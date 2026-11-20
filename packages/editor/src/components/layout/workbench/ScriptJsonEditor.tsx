@@ -6,13 +6,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { EditorNode } from '../../../types/EditorNode';
 
+import { isProjectDataFile, saveProjectDataFile } from '../../../services/saveProjectDataFile';
+import { saveProjectEngineConfigFile } from '../../../services/saveProjectEngineConfigFile';
 import { saveWorkbenchTextFile as fsWriteTextFile } from '../../../services/saveWorkbenchFile';
+import { isWriterScenePath } from '../../../services/sceneDocuments/reader';
 import { useProjectStore } from '../../../store/storeBootstrap';
 import { useScriptStore } from '../../../store/storeBootstrap';
 import { useSettingsStore } from '../../../store/useSettingsStore';
 import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 import { editorTheme as t } from '../../../theme/editorTheme';
 import { isRecord } from '../../../utils/typeGuards';
+import { codeEditorTabHint } from './codeEditorTabHint';
+import { useJsonEditorDraftSession } from './jsonEditorDraftSessions';
 import { createJsonSelectionSignature, findJsonSelectionRange } from './jsonSelectionModel';
 import { createScriptJsonEditorAccessibilityOptions } from './scriptJsonEditorAccessibilityModel';
 import { configureZerithJsonDiagnostics, createMonacoTheme, type MonacoThemeApi } from './ScriptJsonEditorMonaco';
@@ -65,6 +70,7 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
 
     const mode = useMemo<EditorMode>(() => {
         if (!activeTab) return 'readonly';
+        if (isWriterScenePath(activeTab.path)) return 'readonly';
         if (activeTab.kind === 'script') return 'script';
         if (activeTab.kind === 'macros') return 'macros';
         if (FILE_JSON_TAB_KINDS.has(activeTab.kind)) return 'file-json';
@@ -95,7 +101,10 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
     const suppressNextMonacoChangeBySessionReference = useRef<Record<string, boolean>>({});
     const syncedCanonicalBySessionReference = useRef<Record<string, string>>({});
     const saveNowReference = useRef<() => Promise<void>>(async () => {});
-    const sessionKey = activeTab?.id ?? mode;
+    const generation = useProjectStore(state => state.projectGeneration);
+    const draftOwnership = useJsonEditorDraftSession(activeTab, generation);
+    const sessionKey = draftOwnership.key;
+    const draftSession = draftOwnership.token;
     const [draftBySession, setDraftBySession] = useState<Record<string, string>>({});
     const [errorBySession, setErrorBySession] = useState<Record<string, string | undefined>>({});
     const localizationDraft = useLocalizationJsonDraft(activeTab, mode === 'file-json');
@@ -103,13 +112,30 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
     const error = errorBySession[sessionKey];
     const jsonSelectionSignature = createJsonSelectionSignature(activeTab?.jsonSelectionPath);
 
+
+    const activeId = activeTab?.id;
+    const publishDraft = useCallback((text: string) => {
+        if (localizationDraft.shared || !activeId || !draftSession || !draftOwnership.current() || !JSON_EDITOR_MODES.has(mode) || useProjectStore.getState().projectGeneration !== generation) return;
+        useWorkbenchStore.setState(state => {
+            const tab = state.tabs.find(tab => tab.id === activeId);
+            if (state.activeTabId !== activeId || !tab || (tab.jsonEditorDraft?.session === draftSession && tab.jsonEditorDraft.text === text)) return {};
+            return { tabs: state.tabs.map(tab => tab.id === activeId ? {
+                ...tab, jsonEditorDraft: { basis: mode === 'file-json' ? 'file' : 'projection', session: draftSession, text },
+            } : tab) };
+        });
+    }, [activeId, draftOwnership, draftSession, generation, localizationDraft.shared, mode]);
+    const hasDraftWitness = !!draftSession && activeTab?.jsonEditorDraft?.session === draftSession;
+    useEffect(() => {
+        if (hasDraftWitness && Object.hasOwn(draftBySession, sessionKey)) publishDraft(value);
+    }, [draftBySession, hasDraftWitness, publishDraft, sessionKey, value]);
+
     const setDraft = useCallback((nextValue: string) => {
         if (localizationDraft.shared) {
-            localizationDraft.setContent(nextValue);
+            if (draftOwnership.current()) localizationDraft.setContent(nextValue);
             return;
         }
         setDraftBySession((previous) => ({ ...previous, [sessionKey]: nextValue }));
-    },[localizationDraft, sessionKey]);
+    },[draftOwnership, localizationDraft, sessionKey]);
 
     const setError = useCallback((nextError: string | undefined) => {
         setErrorBySession((previous) => ({ ...previous, [sessionKey]: nextError }));
@@ -219,9 +245,11 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
         }
     }, [activeTab?.jsonSelectionPath, jsonSelectionSignature, mode, sessionKey, value]);
 
-    const apply = useCallback((sourceText = value): ApplyResult => {
+    const apply = useCallback((modelText = value): ApplyResult => {
         if (!activeTab) return { ok: false };
-        if (localizationDraft.shared && !localizationDraft.isCurrent()) return { ok: false };
+        if (localizationDraft.shared && !draftOwnership.current()) return { ok: false };
+        const sourceText = localizationDraft.shared ? localizationDraft.getContent() : modelText;
+        if (sourceText === undefined) return { ok: false };
 
         try {
             if (JSON_EDITOR_MODES.has(mode)) {
@@ -249,7 +277,7 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
                 }
 
                 const nextText = JSON.stringify(parsed, undefined, 2);
-                updateTabContent(activeTab.id, nextText);
+                if (!localizationDraft.shared) updateTabContent(activeTab.id, nextText);
                 setDraft(nextText);
                 setError(undefined);
                 return { content: nextText, ok: true };
@@ -268,7 +296,7 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
             setError(caughtError instanceof Error ? caughtError.message : 'Invalid JSON');
             return { ok: false };
         }
-    },[activeTab, localizationDraft, mode, setError, setMacroEntries, setScript, setDraft, updateTabContent, value]);
+    },[activeTab, draftOwnership, localizationDraft, mode, setError, setMacroEntries, setScript, setDraft, updateTabContent, value]);
 
     const formatDocument = () => {
         const editor = editorReference.current;
@@ -293,12 +321,20 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
                 await localizationDraft.save();
                 return;
             }
-            await fsWriteTextFile(activeTab.path, result.content);
+            if (activeTab.kind === 'characters' || activeTab.kind === 'manifest' || isProjectDataFile(activeTab.path, useProjectStore.getState())) {
+                const tab = useWorkbenchStore.getState().activeTab();
+                if (tab?.id !== activeTab.id || tab.textContent !== result.content || !draftOwnership.current()) return;
+                const saved = await saveProjectDataFile(useProjectStore.getState, tab);
+                if (!saved) throw new Error('Earlier revision saved. Newer edits remain unsaved.');
+                return;
+            }
+            const saveFile = activeTab.kind === 'engineConfig' ? saveProjectEngineConfigFile : fsWriteTextFile;
+            await saveFile(activeTab.path, result.content);
             updateTabContent(activeTab.id, result.content, { markDirty: false });
         } catch (caughtError: unknown) {
             setError(caughtError instanceof Error ? caughtError.message : 'Failed to save file');
         }
-    },[activeTab, apply, localizationDraft, mode, saveActiveFileFromCurrentScript, setError, updateTabContent, value]);
+    },[activeTab, apply, draftOwnership, localizationDraft, mode, saveActiveFileFromCurrentScript, setError, updateTabContent, value]);
 
     useEffect(() => {
         saveNowReference.current = saveNow;
@@ -347,20 +383,21 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
                     height="100%"
                     onChange={(v = '') => {
                         const nextValue = v;
-                        setDraft(nextValue);
-
                         if (suppressNextMonacoChangeBySessionReference.current[sessionKey]) {
                             suppressNextMonacoChangeBySessionReference.current[sessionKey] = false;
+                            setDraft(nextValue);
                             setError(undefined);
                             return;
                         }
-
+                        publishDraft(nextValue);
+                        setDraft(nextValue);
                         syncJsonToVisual(nextValue);
                         setError(undefined);
                     }}
                     onMount={onMount}
                     options={{
                         ...accessibilityOptions,
+                        ariaLabel: `${title}. ${codeEditorTabHint}`,
                         automaticLayout: true,
                         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
                         insertSpaces: true,
@@ -373,7 +410,7 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
             </div>
 
             <div style={{ color: error ? '#ef4444' : t.text.muted, fontSize: `${12 * uiScale}px`, minHeight: `${18 * uiScale}px` }}>
-                {error ?? helperTextForMode(mode)}
+                {error ?? `${helperTextForMode(mode)} ${codeEditorTabHint}`}
             </div>
         </div>
     );

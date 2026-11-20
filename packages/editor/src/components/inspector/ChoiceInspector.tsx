@@ -1,8 +1,9 @@
 import type { ChoiceCommand, ChoiceOption } from '@zeffuro/zerith-core';
 
-import { Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 
 import { useInspectorFieldEditor } from '../../hooks/useInspectorFieldEditor';
+import { commitSceneOptionMutation } from '../../services/sceneDocuments/optionMutations';
 import { editorTheme as t } from '../../theme/editorTheme';
 import { minimumInteractiveTargetSize } from '../../theme/styleHelpers';
 
@@ -19,19 +20,23 @@ export function ChoiceInspector({ index, node }: { index?: null | number; node: 
     const addOption = () => {
         const nextOptionIndex = options.length + 1;
         const choiceId = typeof node.id === 'string' && node.id.trim() ? node.id : undefined;
-        const next: ChoiceOption[] = [
-            ...options,
-            {
-                commands: [],
-                label: `Option ${nextOptionIndex}`,
-                ...(choiceId ? { labelId: `${choiceId}.option.${formatOptionIndex(nextOptionIndex)}.label` } : {}),
-            },
-        ];
+        const option: ChoiceOption = { commands: [], label: `Option ${nextOptionIndex}`,
+            ...(choiceId ? { labelId: `${choiceId}.option.${formatOptionIndex(nextOptionIndex)}.label` } : {}) };
+        if (commitSceneOptionMutation({ expectedChoice: node, index, mutation: { index: options.length, kind: 'insert-option', option: { commands: [], label: option.label } } })) return;
+        const next: ChoiceOption[] = [...options, option];
         applyNodePatch({ options: next });
     };
 
     const removeOption = (optIndex: number) => {
+        if (commitSceneOptionMutation({ expectedChoice: node, index, mutation: { kind: 'delete-option', optionIndex: optIndex } })) return;
         const next = options.filter((_, index_) => index_ !== optIndex);
+        applyNodePatch({ options: next });
+    };
+
+    const moveOption = (optIndex: number, direction: -1 | 1) => {
+        if (commitSceneOptionMutation({ expectedChoice: node, index, mutation: { index: direction < 0 ? optIndex - 1 : optIndex + 2, kind: 'move-option', optionIndex: optIndex } })) return;
+        const next = [...options];
+        [next[optIndex], next[optIndex + direction]] = [next[optIndex + direction], next[optIndex]];
         applyNodePatch({ options: next });
     };
 
@@ -82,13 +87,13 @@ export function ChoiceInspector({ index, node }: { index?: null | number; node: 
                         <span style={{ color: t.text.muted, fontSize: '0.8em', fontWeight: 'bold' }}>
                             OPTION {index_ + 1}
                         </span>
-                        <button
-                            onClick={() => removeOption(index_)}
-                            style={{ ...buttonStyle, background: 'transparent', border: 'none', color: t.accent.red, padding: 0 }}
-                            title="Remove option"
-                        >
-                            <Trash2 size={14 * uiScale} />
-                        </button>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                            <button aria-label={`Move option ${index_ + 1} up`} disabled={index_ === 0} onClick={() => moveOption(index_, -1)} style={buttonStyle} type="button"><ArrowUp size={14 * uiScale} /></button>
+                            <button aria-label={`Move option ${index_ + 1} down`} disabled={index_ === options.length - 1} onClick={() => moveOption(index_, 1)} style={buttonStyle} type="button"><ArrowDown size={14 * uiScale} /></button>
+                            <button onClick={() => removeOption(index_)} style={{ ...buttonStyle, background: 'transparent', border: 'none', color: t.accent.red, padding: 0 }} title="Remove option" type="button">
+                                <Trash2 size={14 * uiScale} />
+                            </button>
+                        </div>
                     </div>
 
                     <div>

@@ -1,0 +1,97 @@
+:root {
+    color-scheme: light;
+    font: 1rem / 1.55 system-ui, sans-serif;
+    color: #20372b;
+    background: #f6f3e8;
+}
+
+body {
+    margin: 0;
+}
+
+main {
+    max-width: 47rem;
+    margin: auto;
+    padding: clamp(1rem, 5vw, 3rem);
+}
+
+h1, legend {
+    font-family: Georgia, serif;
+}
+
+h1 {
+    font-size: clamp(2.15rem, 6vw, 3.5rem);
+    line-height: 1.08;
+    margin: 0;
+}
+
+header p {
+    max-width: 60ch;
+}
+
+.hearing {
+    display: grid;
+    gap: .8rem;
+    margin-block: 1.5rem;
+}
+
+fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: .8rem 1rem 1rem;
+    border: 1px solid #73806b;
+    background: #fffdf6;
+}
+
+legend {
+    padding-inline: .35rem;
+    font-size: 1.25rem;
+    font-weight: bold;
+}
+
+h2 {
+    margin-block: .8rem .2rem;
+    font-size: 1rem;
+}
+
+fieldset p, ul {
+    margin: 0;
+}
+
+ul {
+    padding-inline-start: 1.4rem;
+}
+
+.controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+
+button, select {
+    max-width: 100%;
+    min-height: 2.75rem;
+    padding: .25rem .7rem;
+    border: 1px solid #405d47;
+    border-radius: .25rem;
+    color: inherit;
+    background: #e8ede2;
+    font: inherit;
+}
+
+button:disabled, select:disabled {
+    opacity: .6;
+}
+
+:focus-visible {
+    outline: 3px solid #16589c;
+    outline-offset: 3px;
+}
+
+#result {
+    min-height: 3.1em;
+    margin-block: 1rem;
+    padding: .7rem .9rem;
+    border-inline-start: .25rem solid #405d47;
+    background: #e8ede2;
+}

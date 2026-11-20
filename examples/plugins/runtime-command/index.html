@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Runtime Marker Starter</title>
+    </head>
+    <body>
+        <h1>Runtime Marker Starter</h1>
+        <div style="position: relative; width: min(100%, 320px); aspect-ratio: 16 / 9;">
+            <canvas id="game-canvas" width="320" height="180"></canvas>
+        </div>
+        <div>
+            <button id="run" type="button" disabled>Run marker command</button>
+            <button id="deactivate" type="button" disabled>Deactivate plugin</button>
+        </div>
+        <output id="marker" role="status">Loading plugin…</output>
+        <script type="module">
+            import { bootstrapEngine } from '@zeffuro/zerith-core';
+            import plugin, { markerCommandType, markerStateKey } from './index.mjs';
+
+            const output = document.getElementById('marker');
+            const run = document.getElementById('run');
+            const deactivate = document.getElementById('deactivate');
+            let engine;
+            try {
+                engine = await bootstrapEngine({
+                    canvas: document.getElementById('game-canvas'),
+                    config: { display: { width: 320, height: 180 } },
+                    defaultBlipUrl: null,
+                });
+                await engine.registerPlugin(plugin);
+                output.textContent = 'Plugin active';
+                run.disabled = false;
+                deactivate.disabled = false;
+            } catch (error) {
+                engine?.destroy();
+                output.textContent = String(error);
+                throw error;
+            }
+
+            run.addEventListener('click', async () => {
+                await engine.runCommand({ type: markerCommandType, value: 'Arrival' });
+                if (!run.disabled) output.textContent = engine.getState(markerStateKey);
+            });
+            deactivate.addEventListener('click', async () => {
+                run.disabled = true;
+                deactivate.disabled = true;
+                await engine.deactivatePlugin(plugin.manifest.id);
+                output.textContent = 'Plugin inactive';
+            });
+            window.addEventListener('pagehide', event => { if (!event.persisted) engine.destroy(); });
+        </script>
+    </body>
+</html>

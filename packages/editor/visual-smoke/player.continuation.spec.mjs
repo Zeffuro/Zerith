@@ -7,6 +7,11 @@ const storageKey = slot => `zerith:web:continuation-check:zerith_save_${slot}`;
 const settlePresentation = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 async function setup(page, commands, macros = {}) {
+    await page.route('**/src/main.ts', async route => {
+        const response = await route.fetch(), source = await response.text();
+        expect(source).toContain('await bootstrapPlayer({');
+        await route.fulfill({ response, body: source.replace('await bootstrapPlayer({', 'globalThis.continuationEngine = await bootstrapPlayer({') });
+    });
     await page.route('**/engine.config.json', async route => {
         const config = await (await route.fetch()).json();
         config.accessibility = { ...config.accessibility, captions: true, reducedMotion: true, typewriterSpeedMultiplier: 0 };
@@ -20,6 +25,34 @@ async function setup(page, commands, macros = {}) {
     await page.goto('http://127.0.0.1:1423/');
     await shell(page).getByRole('button', { name: 'New Game', exact: true }).click();
     await expect(shell(page)).toBeHidden();
+}
+
+async function expectQuietLine(page, text) {
+    await expect(page.locator('#game-canvas')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+        const node = globalThis.continuationEngine?.getHandler('dialogue')?.renderer?.messageText;
+        return node ? { text: node.text, visible: node.visible, attached: !!node.parent && !node.destroyed } : undefined;
+    })).toEqual({ text, visible: true, attached: true });
+}
+
+async function watchQuietRestore(page) {
+    await page.evaluate(() => {
+        const region = document.querySelector('[aria-live="polite"][role="status"]');
+        if (!region) throw new Error('Missing dialogue announcement live region.');
+        const state = { text: region.textContent, mutations: 0 };
+        const observer = new MutationObserver(records => { state.mutations += records.length; });
+        observer.observe(region, { childList: true, characterData: true, subtree: true });
+        globalThis.quietRestoreAnnouncement = { region, state, observer };
+    });
+}
+async function expectQuietRestore(page) {
+    const result = await page.evaluate(() => {
+        const { region, state, observer } = globalThis.quietRestoreAnnouncement;
+        state.mutations += observer.takeRecords().length; observer.disconnect();
+        return { before: state.text, after: region.textContent, mutations: state.mutations,
+            current: region.isConnected && document.querySelector('[aria-live="polite"][role="status"]') === region };
+    });
+    expect(result.current).toBe(true); expect(result.after).toBe(result.before); expect(result.mutations).toBe(0);
 }
 
 async function expectLine(page, text) {
@@ -38,11 +71,13 @@ async function save(page, slot) {
 }
 
 async function load(page, slot) {
+    await watchQuietRestore(page);
     await page.keyboard.press('l');
     await shell(page).getByRole('button', { name: `Slot ${slot}`, exact: false }).click();
     await shell(page).getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(shell(page)).toBeHidden();
     await settlePresentation(page);
+    await expectQuietRestore(page);
 }
 
 test('macro save resumes the same line and tail without repeating effects or history', async ({ page }, testInfo) => {
@@ -52,17 +87,22 @@ test('macro save resumes the same line and tail without repeating effects or his
     });
     await expectLine(page, 'Inner first');
     const first = await save(page, 1);
-    expect(first.saveSchemaVersion).toBe(2);
+    expect(first.saveSchemaVersion).toBe(3);
     expect(first.continuation.replay.command.text).toBe('Inner first');
     expect(first.continuation.injectedCommands).toHaveLength(3);
+    expect(first.continuation.provenance).toMatchObject({ version: 1, replay: {
+        origin: { kind: 'authored', address: { unit: { kind: 'macro', name: 'inner' }, path: [1] } },
+        frames: [{ macro: 'outer' }, { macro: 'inner' }],
+    } });
     expect(first.state.effects).toBe(1);
     await page.keyboard.press('Space');
     await expectLine(page, 'Inner second');
     await load(page, 1);
-    await expectLine(page, 'Inner first');
+    await expectQuietLine(page, 'Inner first');
     await page.screenshot({ path: testInfo.outputPath('macro-restored.png') });
     const restored = await save(page, 2);
     expect(restored.state.effects).toBe(1);
+    expect(restored.continuation.provenance.replay.origin).toEqual(first.continuation.provenance.replay.origin);
     expect(restored.system.history.map(entry => entry.text)).toEqual(['Inner first']);
     await page.keyboard.press('Space');
     await expectLine(page, 'Inner second');
@@ -72,6 +112,37 @@ test('macro save resumes the same line and tail without repeating effects or his
     await page.keyboard.press('Space');
     await expectLine(page, 'Root after macro');
 });
+
+for (const corruption of ['path', 'version', 'legacy']) {
+    test(`invalid optional provenance (${corruption}) preserves the primary macro save and marks ancestry unknown`, async ({ page }) => {
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await setup(page, [{ type: 'call', name: 'nested' }, line('Root tail')], {
+            nested: [increment, line('Tracked macro'), line('Pending macro tail')],
+        });
+        await expectLine(page, 'Tracked macro');
+        const initial = await save(page, 1);
+        expect(initial.continuation.provenance.replay.origin.address.unit).toEqual({ kind: 'macro', name: 'nested' });
+        await page.evaluate(({ key, corruption }) => {
+            const data = JSON.parse(localStorage.getItem(key));
+            if (corruption === 'path') data.continuation.provenance.replay.origin.address.path = [999];
+            else if (corruption === 'version') data.continuation.provenance.version = 99;
+            else delete data.continuation.provenance;
+            localStorage.setItem(key, JSON.stringify(data));
+        }, { key: storageKey(1), corruption });
+        await page.keyboard.press('Space');
+        await expectLine(page, 'Pending macro tail');
+        await load(page, 1);
+        await expectQuietLine(page, 'Tracked macro');
+        const restored = await save(page, 2);
+        expect(restored.state.effects).toBe(1);
+        expect(restored.system.history.map(entry => entry.text)).toEqual(['Tracked macro']);
+        expect(restored.continuation.provenance.replay.origin.kind).toBe('unknown');
+        await page.keyboard.press('Space');
+        await expectLine(page, 'Pending macro tail');
+        expect(errors).toEqual([]);
+    });
+}
 
 test('a waiting choice and its selected branch both roundtrip through the load menu', async ({ page }) => {
     await setup(page, [line('Before choice'), { type: 'choice', options: [{ label: 'Take the branch',
@@ -83,14 +154,17 @@ test('a waiting choice and its selected branch both roundtrip through the load m
     await page.keyboard.press('Enter');
     await expectLine(page, 'Branch first');
     await load(page, 1);
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Take the branch' })).toBeFocused();
     await page.keyboard.press('Enter');
     await settlePresentation(page);
     await expectLine(page, 'Branch first');
+    await page.keyboard.press('Shift+Tab');
     expect((await save(page, 2)).state.effects).toBe(1);
     await page.keyboard.press('Space');
     await expectLine(page, 'Branch second');
     await load(page, 2);
-    await expectLine(page, 'Branch first');
+    await expectQuietLine(page, 'Branch first');
     expect((await save(page, 3)).state.effects).toBe(1);
     await page.keyboard.press('Space');
     await expectLine(page, 'Branch second');
@@ -106,7 +180,7 @@ test('loop save retains remaining iterations and rejects changed content without
     await page.keyboard.press('Space');
     expect((await save(page, 2)).state.effects).toBe(2);
     await load(page, 1);
-    await expectLine(page, 'Inside loop');
+    await expectQuietLine(page, 'Inside loop');
     expect((await save(page, 3)).state.effects).toBe(1);
     await page.keyboard.press('Space');
     await expectLine(page, 'Inside loop');

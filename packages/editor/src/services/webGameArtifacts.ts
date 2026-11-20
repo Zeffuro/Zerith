@@ -11,7 +11,8 @@ import type {
 } from '@zeffuro/zerith-core';
 import type { Zippable } from 'fflate';
 
-import { collectCompiledContentCacheSources, compileContentManifest, mergeAssetDependencies } from '@zeffuro/zerith-core';
+import { collectCompiledContentCacheSources, collectDependencyPaths, collectLocaleResourceDependencies, compileContentManifest, mergeAssetDependencies } from '@zeffuro/zerith-core';
+import { parseSceneSource } from '@zeffuro/zerith-core/source';
 import { strToU8 } from 'fflate';
 
 import type { BrowserDesktopExportArtifactManifest } from './browserParityReport';
@@ -21,7 +22,7 @@ import { createBrowserDesktopExportArtifactManifest } from './browserParityRepor
 import { fsReadBinaryFile, fsReadDirectory, fsReadTextFile } from './fs';
 
 const PLAYER_TEMPLATE_FILES = import.meta.glob<string>(
-    '../../../player/dist/{index.html,assets/*.js,assets/*.css}',
+    '../../../player/dist/{index.html,assets/*.js,assets/*.css,zerith-player/*.svg,zerith-player/THIRD_PARTY_NOTICES.txt}',
     {
         eager: true,
         import: 'default',
@@ -43,6 +44,8 @@ type PrepareWebGameDependencies = {
     nativeProjectFiles?: boolean;
 };
 
+type ReadProjectText = (path: string) => Promise<string> | string;
+
 export async function prepareWebGameArtifacts(
     gamePath: string,
     options: ExportGameOptions = {},
@@ -52,7 +55,7 @@ export async function prepareWebGameArtifacts(
     const playerFileCount = addPlayerTemplateFiles(files, options.base ?? './');
     const nativeFiles: NativeProjectFile[] = [];
     const projectFiles = await addProjectFiles(files, gamePath, dependencies.nativeProjectFiles ? nativeFiles : undefined);
-    await addCompiledContentManifest(files, gamePath, options.cachePolicy ?? 'hashed', dependencies.nativeProjectFiles ?? false);
+    await addCompiledContentManifest(files, gamePath, options.cachePolicy ?? 'hashed', dependencies.nativeProjectFiles ?? false, projectFiles);
     const artifactManifest = await createBrowserExportArtifactManifest(files, projectFiles, nativeFiles);
     return { artifactManifest, files, nativeFiles, playerFileCount, projectFiles };
 }
@@ -62,25 +65,29 @@ async function addCompiledContentManifest(
     gamePath: string,
     cachePolicy: ExportCachePolicy,
     nativeProjectFiles: boolean,
+    projectFiles: string[],
 ): Promise<void> {
-    const manifest = await readJson<GameManifest>(joinVirtualPath(gamePath, 'game.json'));
-    const characters = await readManifestValue<Record<string, CharacterDefinition>>(gamePath, manifest.characters, {});
-    const items = await readManifestValue<Record<string, ItemManifestEntry>>(gamePath, manifest.items, {});
-    const macros = await readManifestValue<Record<string, Script>>(gamePath, manifest.macros, {});
-    const scenes = await readScenes(gamePath, manifest.scenes ?? {});
-    const locales = await readLocales(gamePath, manifest.localization?.locales ?? {});
+    const inventory = new Set(projectFiles);
+    const readText = nativeProjectFiles ? fsReadTextFile : createBufferedTextReader(gamePath, zipEntries, inventory);
+    const manifest = await readJson<GameManifest>(readText, joinVirtualPath(gamePath, 'game.json'));
+    const characters = await readManifestValue<Record<string, CharacterDefinition>>(readText, gamePath, manifest.characters, {});
+    const items = await readManifestValue<Record<string, ItemManifestEntry>>(readText, gamePath, manifest.items, {});
+    const macros = await readManifestValue<Record<string, Script>>(readText, gamePath, manifest.macros, {});
+    const scenes = await readScenes(readText, gamePath, manifest.scenes ?? {});
+    const locales = await readLocales(readText, gamePath, manifest.localization?.locales ?? {});
     const compiled = compileContentManifest({
         characters,
         items,
         locales,
         macros,
         manifest,
+        projectFiles,
         scenes,
     });
-    const hydrated = await hydrateCompiledDescriptorSources(gamePath, compiled);
+    const hydrated = await hydrateCompiledDescriptorSources(readText, gamePath, compiled, manifest, inventory);
     const exported = cachePolicy === 'none'
         ? hydrated
-        : await attachCacheManifest(gamePath, manifest, hydrated, nativeProjectFiles);
+        : await attachCacheManifest(gamePath, manifest, hydrated, nativeProjectFiles ? undefined : { inventory, zipEntries });
     zipEntries['zerith.content.json'] = strToU8(`${JSON.stringify(exported, undefined, 2)}\n`);
 }
 
@@ -109,6 +116,7 @@ async function addProjectFiles(zipEntries: Zippable, gamePath: string, nativeFil
         for (const entry of entries) {
             if (['.dev_docs', '.git', 'node_modules'].includes(entry.name.toLowerCase())) continue;
             const path = joinVirtualPath(directoryPath, entry.name);
+            if (entry.name.includes('\\')) throw new Error(`Cannot export a file or directory name containing a backslash: ${path}`);
             if (entry.isSymlink) {
                 throw new Error(`Cannot export symbolic link: ${path}`);
             }
@@ -141,7 +149,7 @@ async function attachCacheManifest(
     gamePath: string,
     manifest: GameManifest,
     compiled: CompiledContentManifest,
-    nativeProjectFiles: boolean,
+    buffered: { inventory: ReadonlySet<string>; zipEntries: Zippable } | undefined,
 ): Promise<CompiledContentManifest> {
     const entries: Record<string, CompiledContentCacheEntry> = {};
     const sources = [
@@ -149,7 +157,20 @@ async function attachCacheManifest(
         { kind: 'content' as const, path: 'engine.config.json' },
     ];
 
-    if (nativeProjectFiles) {
+    if (buffered) {
+        await Promise.all(sources.map(async (source) => {
+            if (entries[source.path]) return;
+
+            const bytes = readBufferedCacheSource(gamePath, source.path, buffered.zipEntries, buffered.inventory);
+            if (!bytes) return;
+
+            entries[source.path] = {
+                hash: await sha256Hex(bytes),
+                kind: source.kind,
+                size: bytes.byteLength,
+            };
+        }));
+    } else {
         const { invoke } = await import('@tauri-apps/api/core');
         const localSources = sources.filter((source) => !isExternalAssetPath(source.path));
         const sourcePaths = localSources.map((source) => toProjectZipPath(gamePath, resolveProjectFilePath(gamePath, source.path)));
@@ -161,23 +182,6 @@ async function attachCacheManifest(
             const hash = hashes[sourcePaths[index]];
             if (hash) entries[source.path] = { hash: hash.hash, kind: source.kind, size: hash.size };
         }
-    } else {
-        await Promise.all(sources.map(async (source) => {
-            if (entries[source.path]) {
-                return;
-            }
-    
-            const bytes = await readCacheSourceBytes(gamePath, source.path);
-            if (!bytes) {
-                return;
-            }
-    
-            entries[source.path] = {
-                hash: await sha256Hex(bytes),
-                kind: source.kind,
-                size: bytes.byteLength,
-            };
-        }));
     }
 
     return {
@@ -192,6 +196,7 @@ async function attachCacheManifest(
 function cloneDependencies(dependencies: CompiledAssetDependencies): CompiledAssetDependencies {
     return {
         audio: [...dependencies.audio],
+        ...(dependencies.fonts ? { fonts: [...dependencies.fonts] } : {}),
         audiosheets: [...dependencies.audiosheets],
         spritesheets: [...dependencies.spritesheets],
         textures: [...dependencies.textures],
@@ -214,14 +219,35 @@ async function createBrowserExportArtifactManifest(
     });
 }
 
+function createBufferedTextReader(gamePath: string, zipEntries: Zippable, inventory: ReadonlySet<string>): ReadProjectText {
+    const decoder = new TextDecoder();
+    return path => {
+        const relative = toProjectZipPath(gamePath, path);
+        const bytes = inventory.has(relative) ? toHashableBytes(zipEntries[relative]) : undefined;
+        if (!bytes) throw new Error(`Project file is unavailable: ${relative}`);
+        return decoder.decode(bytes);
+    };
+}
+
 async function hydrateCompiledDescriptorSources(
+    readText: ReadProjectText,
     gamePath: string,
     compiled: CompiledContentManifest,
+    manifest: GameManifest,
+    projectFiles: ReadonlySet<string>,
 ): Promise<CompiledContentManifest> {
     const [audiosheetSources, spritesheetSources] = await Promise.all([
-        readSheetSources(gamePath, compiled.assets.all.audiosheets, 'audio'),
-        readSheetSources(gamePath, compiled.assets.all.spritesheets, 'texture'),
+        readSheetSources(readText, gamePath, compiled.assets.all.audiosheets, 'audio'),
+        readSheetSources(readText, gamePath, compiled.assets.all.spritesheets, 'texture'),
     ]);
+    const required = collectLocaleResourceDependencies(manifest);
+    for (const sheet of required.audiosheets) if (!isExternalAssetPath(sheet) && !audiosheetSources[sheet]) throw new Error(`Locale voice descriptor is unavailable or invalid: ${sheet}`);
+    for (const resource of collectDependencyPaths(hydrateDependencies(required, audiosheetSources, spritesheetSources))) {
+        if (isExternalAssetPath(resource)) continue;
+        const local = decodeURIComponent(resource.split(/[?#]/u, 1)[0]);
+        const path = toProjectZipPath(gamePath, resolveProjectFilePath(gamePath, local));
+        if (!projectFiles.has(path)) throw new Error(`Locale resource is unavailable: ${resource}`);
+    }
     const byScene = Object.fromEntries(
         Object.entries(compiled.assets.byScene).map(([sceneName, dependencies]) => [
             sceneName,
@@ -229,11 +255,12 @@ async function hydrateCompiledDescriptorSources(
         ]),
     );
     const global = hydrateDependencies(compiled.assets.global, audiosheetSources, spritesheetSources);
+    const all = mergeAssetDependencies(compiled.assets.all, global, ...Object.values(byScene));
 
     return {
         ...compiled,
         assets: {
-            all: mergeAssetDependencies(global, ...Object.values(byScene)),
+            all,
             byScene,
             global,
         },
@@ -269,6 +296,7 @@ function hydrateDependencies(
 
     return {
         audio: uniqueSorted(next.audio),
+        ...(next.fonts ? { fonts: uniqueSorted(next.fonts) } : {}),
         audiosheets: uniqueSorted(next.audiosheets),
         spritesheets: uniqueSorted(next.spritesheets),
         textures: uniqueSorted(next.textures),
@@ -287,52 +315,66 @@ function joinVirtualPath(directoryPath: string, name: string): string {
     return `${directoryPath.replaceAll(/\/+$/gu, '')}/${name}`;
 }
 
-async function readCacheSourceBytes(gamePath: string, assetPath: string): Promise<Uint8Array | undefined> {
+function readBufferedCacheSource(gamePath: string, assetPath: string, zipEntries: Zippable, inventory: ReadonlySet<string>): Uint8Array | undefined {
     if (isExternalAssetPath(assetPath)) {
         return;
     }
 
     try {
-        return await fsReadBinaryFile(resolveProjectFilePath(gamePath, assetPath));
+        const path = toProjectZipPath(gamePath, resolveProjectFilePath(gamePath, assetPath));
+        return inventory.has(path) ? toHashableBytes(zipEntries[path]) : undefined;
     } catch {
         return;
     }
 }
 
-async function readJson<T>(path: string): Promise<T> {
-    return JSON.parse(await fsReadTextFile(path)) as T;
+async function readJson<T>(readText: ReadProjectText, path: string): Promise<T> {
+    return JSON.parse(await readText(path)) as T;
 }
 
 async function readLocales(
+    readText: ReadProjectText,
     gamePath: string,
     locales: Record<string, LocaleBundle | string>,
 ): Promise<Record<string, LocaleBundle>> {
     const entries = await Promise.all(Object.entries(locales).map(async ([locale, value]) => [
         locale,
         typeof value === 'string'
-            ? await readJson<LocaleBundle>(resolveProjectFilePath(gamePath, value))
+            ? await readJson<LocaleBundle>(readText, resolveProjectFilePath(gamePath, value))
             : value,
     ] as const));
 
     return Object.fromEntries(entries);
 }
 
-async function readManifestValue<T>(gamePath: string, value: string | T | undefined, fallback: T): Promise<T> {
+async function readManifestValue<T>(readText: ReadProjectText, gamePath: string, value: string | T | undefined, fallback: T): Promise<T> {
     if (typeof value === 'string') {
-        return readJson<T>(resolveProjectFilePath(gamePath, value));
+        return readJson<T>(readText, resolveProjectFilePath(gamePath, value));
     }
 
     return value ?? fallback;
 }
 
+async function readScene(readText: ReadProjectText, gamePath: string, source: string, sceneName: string): Promise<SceneFile | Script> {
+    const path = resolveProjectFilePath(gamePath, source);
+    if (!/\.zerith(?:[?#].*)?$/iu.test(source)) return readJson<SceneFile | Script>(readText, path);
+    const result = parseSceneSource(await readText(path), { path: source, sceneName });
+    if (!result.success) {
+        throw new TypeError(result.diagnostics.filter(diagnostic => diagnostic.severity === 'error')
+            .map(diagnostic => `${source}:${diagnostic.span.start.line}:${diagnostic.span.start.column}: ${diagnostic.message}`).join('\n'));
+    }
+    return result.scene;
+}
+
 async function readScenes(
+    readText: ReadProjectText,
     gamePath: string,
     scenes: Record<string, SceneFile | Script | string>,
 ): Promise<Record<string, SceneFile | Script>> {
     const entries = await Promise.all(Object.entries(scenes).map(async ([sceneName, scene]) => [
         sceneName,
         typeof scene === 'string'
-            ? await readJson<SceneFile | Script>(resolveProjectFilePath(gamePath, scene))
+            ? await readScene(readText, gamePath, scene, sceneName)
             : scene,
     ] as const));
 
@@ -340,11 +382,12 @@ async function readScenes(
 }
 
 async function readSheetSources(
+    readText: ReadProjectText,
     gamePath: string,
     sheetUrls: string[],
     sourceKind: 'audio' | 'texture',
 ): Promise<Record<string, string>> {
-    const sources: Record<string, string> = {};
+    const sources = Object.create(null) as Record<string, string>;
 
     await Promise.all(sheetUrls.map(async (sheetUrl) => {
         if (isExternalAssetPath(sheetUrl)) return;
@@ -352,7 +395,7 @@ async function readSheetSources(
         const descriptorPath = resolveProjectFilePath(gamePath, sheetUrl);
 
         try {
-            const descriptor = await readJson<unknown>(descriptorPath);
+            const descriptor = await readJson<unknown>(readText, descriptorPath);
             let source = isRecord(descriptor) && typeof descriptor.source === 'string'
                 ? descriptor.source
                 : undefined;

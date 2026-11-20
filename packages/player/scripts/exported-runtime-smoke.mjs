@@ -268,7 +268,7 @@ async function runRuntimeSmoke(url, expectedTexts) {
 
     try {
         await page.goto(url, { waitUntil: 'networkidle' });
-        await page.locator('canvas[role="application"]').waitFor({
+        await page.locator('canvas[role="region"]').waitFor({
             state: 'visible',
             timeout: 15_000,
         });

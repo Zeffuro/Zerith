@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react';
+
 import { editorTheme as t } from './editorTheme';
 
 export function minimumInteractiveTargetSize(uiScale: number): number {
@@ -54,3 +56,13 @@ export const styles = {
         padding: `${8 * uiScale}px`,
     }),
 };
+
+export function toolbarButtonStyle(uiScale: number, disabled = false): CSSProperties {
+    return {
+        ...styles.buttonBase(uiScale),
+        background: disabled ? 'transparent' : undefined,
+        color: disabled ? t.text.faint : undefined,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        fontFamily: 'inherit',
+    };
+}

@@ -4,6 +4,7 @@ import type { AssetDependencyGraph, ReferenceLocation, ReferenceScannerResult } 
 import { isRecord, toRecord } from '../../utils/typeGuards';
 import { ASSET_LIBRARY_METADATA_FILE_NAME } from '../assetLibraryMetadata';
 import { fsJoin, fsReadDirectory, fsReadTextFile } from '../fs';
+import { localeResourceReferences } from './localeResources';
 import { resolveFilePath } from './paths';
 
 const ASSETS_PREFIX = '/assets/';
@@ -14,6 +15,15 @@ export async function collectDataAssetReferences(
 ): Promise<void> {
     const { projectPath } = projectData;
     if (!projectPath) return;
+
+    for (const reference of localeResourceReferences(projectData.manifest)) {
+        const location: ReferenceLocation = { commandType: 'localization.resource', filePath: resolveFilePath(projectPath), path: reference.path, sceneName: 'data:localization' };
+        if (/^\/?assets\//u.test(reference.url)) pushNormalizedAssetReference(result.assetFiles, reference.url, location);
+        if (reference.cue) {
+            const source = await resolveDescriptorSourceAssetUrl(reference.url, projectPath);
+            if (source) pushNormalizedAssetReference(result.assetFiles, source, location);
+        }
+    }
 
     const manifestRecord = toRecord(projectData.manifest);
     const charactersFilePath = resolveFilePath(projectPath, typeof manifestRecord.characters === 'string' ? manifestRecord.characters : undefined);

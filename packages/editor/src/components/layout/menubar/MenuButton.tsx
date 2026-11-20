@@ -20,6 +20,9 @@ export function MenuButton({
     return (
         <div style={{ position: 'relative' }}>
             <button
+                aria-expanded={active}
+                aria-haspopup="menu"
+                data-menu-button={label}
                 onClick={onClick}
                 onMouseEnter={onMouseEnter}
                 style={{

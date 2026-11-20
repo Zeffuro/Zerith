@@ -11,7 +11,13 @@ const mocks = vi.hoisted(() => ({
     },
     write: vi.fn<(path: string, content: string, options?: { expectedContent?: string }) => Promise<void>>(),
 }));
-vi.mock('../../store/useWorkbenchStore', () => ({ useWorkbenchStore: { getState: () => mocks.workbench, subscribe: () => vi.fn() } }));
+vi.mock('../../store/useWorkbenchStore', () => ({
+    useWorkbenchStore: {
+        getState: () => mocks.workbench,
+        setState: (update: (state: typeof mocks.workbench) => Partial<typeof mocks.workbench>) => Object.assign(mocks.workbench, update(mocks.workbench)),
+        subscribe: () => vi.fn(),
+    },
+}));
 vi.mock('../fs', () => ({ fsWriteTextFile: mocks.write }));
 
 import { saveAllFiles } from '../saveAllFiles';
@@ -25,13 +31,17 @@ function deferred() {
 function fixture(paths = ['/source/first.txt', '/source/second.txt']) {
     const state = {
         activeFile: undefined as string | undefined,
+        bumpTreeRevision: vi.fn(),
         clearFileDirty: vi.fn((path: string) => { state.dirtyFiles.delete(path); }),
         dirtyFiles: new Set(paths),
         loadManifest: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
         localePaths: { en: '/source/locales/en.json' } as Record<string, string | undefined>,
         locales: { en: { locale: 'en', namespaces: { intro: { line: 'Original' } } } },
+        manifest: { characters: '/data/cast.json' },
         projectGeneration: 1,
         projectPath: '/source',
+        recordSavedCharacters: vi.fn(),
+        recordSavedMacros: vi.fn(),
         saveActiveFileFromCurrentScript: vi.fn<() => Promise<void>>().mockResolvedValue(),
     };
     mocks.workbench.tabs = paths.map(path => ({
@@ -68,6 +78,59 @@ describe('save all dirty files ownership', () => {
         await expect(saveAllFiles(getState)).resolves.toMatchObject({ saved: [path] });
         expect(state.loadManifest).toHaveBeenCalledOnce();
         expect(state.dirtyFiles.size).toBe(0);
+    });
+
+    it('publishes the declared roster and refreshes the manifest once across a batch', async () => {
+        const manifestPath = '/source/game.json';
+        const localePath = '/source/locales/en.json';
+        const charactersPath = '/source/data/cast.json';
+        const paths = [manifestPath, charactersPath, localePath];
+        const { getState, state } = fixture(paths);
+        const characters = JSON.stringify({ hero: { displayName: 'New name' } });
+        for (const tab of mocks.workbench.tabs) {
+            tab.textContent = tab.path === charactersPath ? characters : JSON.stringify(state.locales.en);
+        }
+        await expect(saveAllFiles(getState)).resolves.toMatchObject({ saved: paths });
+        expect(state.recordSavedCharacters).toHaveBeenCalledExactlyOnceWith(charactersPath, characters);
+        expect(state.loadManifest).toHaveBeenCalledExactlyOnceWith(manifestPath);
+    });
+
+    it('reports a failed manifest refresh after recording the disk write', async () => {
+        const path = '/source/game.json';
+        const { getState, state } = fixture([path]);
+        state.loadManifest.mockResolvedValueOnce(false);
+        mocks.workbench.tabs[0].textContent = '{"scenes":{"missing":"missing.json"}}';
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const report = vi.fn();
+        try {
+            await expect(saveAllFiles(getState, report)).resolves.toEqual({ failed: [path], saved: [], skipped: [] });
+            expect(mocks.write).toHaveBeenCalledOnce();
+            expect(mocks.workbench.tabs[0]).toMatchObject({ dirty: false, savedTextContent: '{"scenes":{"missing":"missing.json"}}' });
+            expect(errors).toHaveBeenCalledWith('Manifest saved to disk, but refreshing the project failed:', path);
+            expect(report).toHaveBeenCalledOnce();
+        } finally { errors.mockRestore(); }
+    });
+
+    it('refreshes Preview only when its project engine config is saved', async () => {
+        const paths = ['/source/./engine.config.json', '/source/nested/engine.config.json'];
+        const { getState, state } = fixture(paths);
+        for (const tab of mocks.workbench.tabs) tab.textContent = '{"accessibility":{"uiScale":1.5}}';
+
+        await expect(saveAllFiles(getState)).resolves.toMatchObject({ saved: paths });
+        expect(state.bumpTreeRevision).toHaveBeenCalledOnce();
+    });
+
+    it('keeps invalid accessibility settings unsaved and does not reload Preview', async () => {
+        const path = '/source/engine.config.json';
+        const { getState, state } = fixture([path]);
+        mocks.workbench.tabs[0].textContent = '{"accessibility":{"uiScale":2.5}}';
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            await expect(saveAllFiles(getState)).resolves.toEqual({ failed: [path], saved: [], skipped: [] });
+            expect(mocks.write).not.toHaveBeenCalled();
+            expect(state.bumpTreeRevision).not.toHaveBeenCalled();
+            expect(state.dirtyFiles.has(path)).toBe(true);
+        } finally { errors.mockRestore(); }
     });
 
     it.each(['locale', 'inline'] as const)('keeps invalid raw %s drafts unsaved and never writes them', async kind => {
@@ -152,6 +215,7 @@ describe('save all dirty files ownership', () => {
         pendingWrite.resolve();
         await expect(pending).resolves.toMatchObject({ skipped: ['/source/first.txt'] });
         expect(state.dirtyFiles.size).toBe(1);
+        expect(state.recordSavedMacros).toHaveBeenCalledWith('/source/first.txt', 'draft:/source/first.txt');
         await expect(saveAllFiles(getState)).resolves.toMatchObject({ saved: ['/source/first.txt'], skipped: [] });
         expect(mocks.write).toHaveBeenLastCalledWith('/source/first.txt', 'newer draft', { expectedContent: 'draft:/source/first.txt' }, expect.any(Function));
         expect(mocks.workbench.tabs[0].textContent).toBe('newer draft');

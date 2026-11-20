@@ -28,7 +28,7 @@ import {
     fsReadDirectory,
     fsRemove,
     fsRename,
-    fsWriteBinaryFile,
+    fsWriteBinaryFileExclusive,
     fsWriteTextFile,
 } from './fs';
 import { getDefaultContentForNewFile } from './newFileTemplates';
@@ -62,7 +62,7 @@ export async function createFileInDirectory(directoryPath: string, name: string,
         }
 
         const full = await fsJoin(directoryPath, sanitizedName);
-        await fsWriteTextFile(full, initialContent ?? getDefaultContentForNewFile(sanitizedName));
+        await fsWriteTextFile(full, initialContent ?? getDefaultContentForNewFile(sanitizedName), { createOnly: true });
         await refreshProjectTree();
         return full;
     } catch (error) {
@@ -172,7 +172,7 @@ export async function duplicatePath(path: string) {
         const targetPath = await fsJoin(parent, duplicateName);
 
         const bytes = await fsReadBinaryFile(path);
-        await fsWriteBinaryFile(targetPath, bytes);
+        await fsWriteBinaryFileExclusive(targetPath, bytes);
         await refreshProjectTree();
         return targetPath;
     } catch (error) {

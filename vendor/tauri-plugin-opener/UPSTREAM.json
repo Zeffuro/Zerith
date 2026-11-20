@@ -1,7 +1,7 @@
 {
   "crate": "tauri-plugin-opener",
-  "version": "2.7.2",
-  "archiveSha256": "53810be1b4fed22bb6ac3f4cab5a2b80d9391d1af436bda145607532bc0bb219",
+  "version": "2.7.3",
+  "archiveSha256": "54592c6718b42ab198bf11bda6a428a3553ca2f2f8e506df56f6a063ec328331",
   "excluded": [
     ".cargo-ok",
     ".cargo-checksum.json",
@@ -9,9 +9,9 @@
     "Cargo.lock"
   ],
   "upstreamFiles": {
-    "CHANGELOG.md": "bd242a9026c9f501203af34a49313d87259bffd7692ac60af56601b15a71d8e2",
-    "Cargo.toml": "66f8a5ef23d8486bccd17104da999e9790d501e2f99e5484a62c2928aafd30aa",
-    "Cargo.toml.orig": "2b513b25ffcc3fc0f51bb4820614f4fb1a23085e756b7f5784cf317b624097f0",
+    "CHANGELOG.md": "f211bb83273fe82fcc5ac94bbb885da83a41ebbb6e0e96ed044da1a7a0d5eda6",
+    "Cargo.toml": "a0352b9ddd9d3664be052620cf4a8a3ded6086d1aad78732d30a9d99cfddae15",
+    "Cargo.toml.orig": "b5de22599e90cd196e308a0a04a00709561b64a982217ff89f0930264d44d90c",
     "LICENSE.spdx": "eb8a6c84630461b352badcab1dbe5d0168c56d377358b2b8c86b51003272d5ef",
     "LICENSE_APACHE-2.0": "0cec06e0e55fbc3dc5cee4fca9b607f66cb8f4e4dbcf3b3c013594dd156732e9",
     "LICENSE_MIT": "89ff9689dcf9dd53968785d05a26f7898bb169dbfcada8d032b3e68cf0d55607",
@@ -38,8 +38,8 @@
     "src/commands.rs": "8f1d5505a43f36a20358b76715d9e495e616e0857bb885d19b3c918e1375c2ad",
     "src/config.rs": "2f2f33d88a5c4c8e5dedc1eca0bb91aa9b2a6276609751a0c673036bec69e072",
     "src/error.rs": "879880f7da367463b5042e7dc58e610a367f6e41e60fb625e190329dbdea1a60",
-    "src/init-iife.js": "6bf0f218a6641dda71ef74d392cd08524c0979e40a5e770cf2600f73e1c7088f",
-    "src/lib.rs": "fe79f93c4a5f568433c524ebc40cb127429cb1eea77711b68430d764864ffca4",
+    "src/init-iife.js": "fa6d6c9d1ac4652ce7b49fef546b31904fd95ca1f6528446f72d51453488654d",
+    "src/lib.rs": "2f75dbc2bc5557faf206d6e0b16388935161e7c70177213abef49bf35b5a456e",
     "src/open.rs": "847426f99a3ca11c2bce458c3368f678ec05f41fb65331fc384067e0e978d939",
     "src/reveal_item_in_dir.rs": "ac8895a0809635141028c2ac99747458ff70aba9a5b688ace6e280c6f13f012f",
     "src/scope.rs": "1fe1e44bb139cbc78d5c84207f8291d799ac56add092c0533e35636efcf1b8d9",
@@ -47,7 +47,7 @@
     "src/windows_shell_path.rs": "251e04f91384282c792a0f307bdb51776f51bbf3f810dd2f5661c93ff7e5c329"
   },
   "localPatches": {
-    "Cargo.toml": "2a8b5e7df1fce71554c6223393533169adc54b6308d75003edcdaacde77c3d26",
+    "Cargo.toml": "1b71967e80196fb3e1fc92afffdab46aa2fa6f55bb5a73bf6f7d85d9cdd22c6e",
     "src/reveal_item_in_dir.rs": "fcb59c8f277c584dd1f27fed77016bb99dce0054de5a6167af906008cea00f3d"
   }
 }

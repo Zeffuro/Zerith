@@ -1,18 +1,24 @@
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, Languages, ListFilter, Plus, Save, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, Languages, ListFilter, Plus, Save, Trash2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import type { LocalizationExchangeFormat } from './localizationExchangeFormats';
 import type {
     LocalizationPanelRowIssueSeverity,
     LocalizationPanelRowLocation,
     LocalizationPanelRowStatus,
+    LocalizationReviewStatus,
 } from './localizationPanelModel';
 
+import { ownLocalizationValue } from '../../services/localizationRecords';
 import { openProjectEntry } from '../../services/openProjectEntry';
 import { useProjectStore } from '../../store/storeBootstrap';
 import { useEditorStore } from '../../store/useEditorStore';
 import { editorTheme as t } from '../../theme/editorTheme';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { DOCK_PANELS } from '../layout/dock/dockPanelIds';
+import { LocalizationEntryRow } from './LocalizationEntryRow';
+import { localizationExchangeFormats } from './localizationExchangeFormats';
+import { LocalizationNamespaceFilter } from './LocalizationNamespaceFilter';
 import {
     buildLocalizationPanelRows,
     createLocalizationPanelSummary,
@@ -22,30 +28,23 @@ import {
 import {
     actionButtonStyle,
     basename,
-    comparisonColumnStyle,
-    comparisonGridStyle,
-    comparisonLabelStyle,
     EmptyPanelMessage,
     filterLabelStyle,
     filterRowStyle,
-    formatLocalizationRowKind,
     headerStyle,
     iconButtonStyle,
     inputStyle,
-    locationButtonStyle,
-    locationListStyle,
     panelStyle,
-    rowHeaderStyle,
-    rowStyle,
     saveRowStyle,
-    sourceTextStyle,
-    statusBadgeStyle,
     statusStyle,
     SummaryChip,
     summaryGridStyle,
-    textareaStyle,
     toolbarGridStyle,
 } from './LocalizationPanelPresentation';
+import { LocalizationPseudoControls } from './LocalizationPseudoControls';
+import { LocalizationResources, type VoiceEditRequest } from './LocalizationResources';
+import { canReviewLocalizationRow } from './localizationReview';
+import { buildLocalizationSourceCatalog } from './localizationSourceCatalog';
 import { useLocalizationDraft } from './useLocalizationDraft';
 
 export function LocalizationPanel({
@@ -62,8 +61,10 @@ export function LocalizationPanel({
     const locales = useProjectStore((state) => state.locales);
     const manifest = useProjectStore((state) => state.manifest);
     const projectPath = useProjectStore((state) => state.projectPath);
+    const generation = useProjectStore(state => state.projectGeneration);
     const sceneNamespaces = useProjectStore((state) => state.sceneNamespaces);
     const scenePaths = useProjectStore((state) => state.scenePaths);
+    const macros = useProjectStore(state => state.macros);
     const scenes = useProjectStore((state) => state.scenes);
     const previewLocale = useEditorStore((state) => state.previewLocale);
     const setPreviewLocale = useEditorStore((state) => state.setPreviewLocale);
@@ -74,14 +75,21 @@ export function LocalizationPanel({
         [locales],
     );
     const [issueSeverityFilter, setIssueSeverityFilter] = useState<'all' | LocalizationPanelRowIssueSeverity>('all');
-    const [namespaceFilter, setNamespaceFilter] = useState('all');
+    const [namespaceFilter, setNamespaceFilter] = useState('');
     const [newLocale, setNewLocale] = useState('');
     const [query, setQuery] = useState(initialQuery ?? '');
+    const [reviewStatusFilter, setReviewStatusFilter] = useState<'all' | LocalizationReviewStatus>('all');
     const [rowStatusFilter, setRowStatusFilter] = useState<'all' | LocalizationPanelRowStatus>('all');
     const [selectedLocale, setSelectedLocale] = useState<string>('');
     const [showPruneUnusedDialog, setShowPruneUnusedDialog] = useState(false);
+    const [translatorFormat, setTranslatorFormat] = useState<LocalizationExchangeFormat>('csv');
+    const [voiceRequest, setVoiceRequest] = useState<{ owner: string } & VoiceEditRequest>();
+    const resourceOwner = JSON.stringify([projectPath, generation]);
     const draft = useLocalizationDraft(selectedLocale);
     const { busy, dirtyEntryCount, draftValues, handleDraftChange, handleSave, ready, selectedBundle, status } = draft;
+    const { exchangeReview } = draft;
+    const formatLabel = localizationExchangeFormats[translatorFormat].label;
+    const reviewLabel = exchangeReview && localizationExchangeFormats[exchangeReview.format].label;
 
     useEffect(() => {
         if (initialLocale) setSelectedLocale(initialLocale);
@@ -125,9 +133,11 @@ export function LocalizationPanel({
         setRowStatusFilter(status);
     }, [initialStatus]);
 
+    const catalog = useMemo(() => buildLocalizationSourceCatalog({ macroNamespaces: manifest?.localization?.macroNamespaces, macros, sceneNamespaces, scenePaths, scenes }),
+        [manifest?.localization?.macroNamespaces, macros, sceneNamespaces, scenePaths, scenes]);
     const rows = useMemo(
-        () => buildLocalizationPanelRows({ sceneNamespaces, scenePaths, scenes }, selectedBundle),
-        [sceneNamespaces, scenePaths, scenes, selectedBundle],
+        () => buildLocalizationPanelRows({ macroNamespaces: manifest?.localization?.macroNamespaces, macros, sceneNamespaces, scenePaths, scenes }, selectedBundle, catalog),
+        [catalog, manifest?.localization?.macroNamespaces, macros, sceneNamespaces, scenePaths, scenes, selectedBundle],
     );
     const summary = useMemo(() => createLocalizationPanelSummary(rows), [rows]);
     const filteredRows = useMemo(
@@ -135,27 +145,31 @@ export function LocalizationPanel({
             issueSeverity: issueSeverityFilter,
             namespace: namespaceFilter,
             query,
+            reviewStatus: reviewStatusFilter,
             status: rowStatusFilter,
         }),
-        [issueSeverityFilter, namespaceFilter, query, rowStatusFilter, rows],
+        [issueSeverityFilter, namespaceFilter, query, reviewStatusFilter, rowStatusFilter, rows],
     );
-    const visibleMissingCount = filteredRows.filter((row) => row.status === 'missing').length;
+    const visibleMissingCount = filteredRows.filter((row) => row.status === 'missing' && !row.hasTranslation && row.reviewStatus !== 'conflict').length;
+    const visibleReviewCount = filteredRows.filter(canReviewLocalizationRow).length;
+    const sourceReady = !draft.sourceProblem;
     const visibleUnusedCount = filteredRows.filter((row) => row.status === 'unused').length;
+    const canExportExchange = filteredRows.some(row => translatorFormat === 'csv' || row.kind !== 'unused');
 
     useEffect(() => {
-        if (namespaceFilter === 'all' || summary.namespaces.includes(namespaceFilter)) return;
-        setNamespaceFilter('all');
+        if (namespaceFilter === '' || summary.namespaces.includes(namespaceFilter)) return;
+        setNamespaceFilter('');
     }, [namespaceFilter, summary.namespaces]);
 
     const handleAddLocale = async () => {
         const locale = newLocale.trim();
         if (!locale) return;
-        if (locales[locale]) {
+        if (ownLocalizationValue(locales, locale)) {
             setSelectedLocale(locale);
             setNewLocale('');
             return;
         }
-        const sourceRows = buildLocalizationPanelRows({ sceneNamespaces, scenePaths, scenes });
+        const sourceRows = buildLocalizationPanelRows({ macroNamespaces: manifest?.localization?.macroNamespaces, macros, sceneNamespaces, scenePaths, scenes });
         await draft.handleAddLocale(locale, sourceRows, () => {
             setNewLocale('');
             setPreviewLocale(locale);
@@ -211,8 +225,19 @@ export function LocalizationPanel({
                 </button>
             </div>
 
+            <LocalizationPseudoControls busy={busy} onCreate={(locale, expansion) => draft.handleCreatePseudoLocale(locale, expansion, () => {
+                setSelectedLocale(locale); setPreviewLocale(locale);
+            })} sourceReady={sourceReady} uiScale={uiScale} />
+            {localeIds.includes(selectedLocale) && <LocalizationResources catalog={catalog} key={JSON.stringify([resourceOwner, selectedLocale])}
+                locale={selectedLocale} profile={ownLocalizationValue(manifest?.localization?.profiles, selectedLocale)}
+                request={voiceRequest?.owner === resourceOwner ? voiceRequest : undefined} sourceReady={sourceReady} uiScale={uiScale} />}
             <div style={summaryGridStyle(uiScale)}>
-                <SummaryChip label="Lines" uiScale={uiScale} value={summary.total} />
+                <SummaryChip label="Filled" uiScale={uiScale} value={`${summary.filled}/${summary.sourceEntries} (${summary.completionPercent}%)`} />
+                <SummaryChip label="Reviewed" uiScale={uiScale} value={`${summary.reviewed}/${summary.sourceEntries}`} />
+                <SummaryChip label="Needs review" tone="warn" uiScale={uiScale} value={summary.needsReview} />
+                <SummaryChip label="Untracked" uiScale={uiScale} value={summary.untracked} />
+                <SummaryChip label="Conflicts" tone={summary.conflicts ? 'bad' : undefined} uiScale={uiScale} value={summary.conflicts} />
+                <SummaryChip label="Empty targets" uiScale={uiScale} value={summary.empty} />
                 <SummaryChip label="Missing" tone={summary.missing > 0 ? 'bad' : 'good'} uiScale={uiScale} value={summary.missing} />
                 <SummaryChip label="Unused" tone={summary.unused > 0 ? 'warn' : undefined} uiScale={uiScale} value={summary.unused} />
                 <SummaryChip label="Same" tone={summary.same > 0 ? 'warn' : undefined} uiScale={uiScale} value={summary.same} />
@@ -227,6 +252,7 @@ export function LocalizationPanel({
                 </div>
             ) : undefined}
 
+            {draft.sourceProblem ? <div role="status" style={{ color: t.accent.yellow }}>{draft.sourceProblem}</div> : undefined}
             <div style={filterRowStyle(uiScale)}>
                 <span style={filterLabelStyle(uiScale)}>
                     <ListFilter size={13 * uiScale} />
@@ -244,17 +270,11 @@ export function LocalizationPanel({
                     <option value="same">Same as source</option>
                     <option value="translated">Translated only</option>
                 </select>
-                <select
-                    aria-label="Localization namespace filter"
-                    onChange={(event) => setNamespaceFilter(event.currentTarget.value)}
-                    style={inputStyle(uiScale)}
-                    value={namespaceFilter}
-                >
-                    <option value="all">All namespaces</option>
-                    {summary.namespaces.map((namespace) => (
-                        <option key={namespace} value={namespace}>{namespace}</option>
-                    ))}
+                <select aria-label="Localization review filter" onChange={event => setReviewStatusFilter(event.currentTarget.value as 'all' | LocalizationReviewStatus)} style={inputStyle(uiScale)} value={reviewStatusFilter}>
+                    <option value="all">All review states</option>
+                    {(['untracked', 'needs-review', 'reviewed', 'conflict', 'unused'] as const).map(value => <option key={value} value={value}>{value}</option>)}
                 </select>
+                <LocalizationNamespaceFilter namespace={namespaceFilter} namespaces={summary.namespaces} onChange={setNamespaceFilter} uiScale={uiScale} />
                 <select
                     aria-label="Localization issue severity filter"
                     onChange={(event) => setIssueSeverityFilter(event.currentTarget.value as 'all' | LocalizationPanelRowIssueSeverity)}
@@ -269,6 +289,7 @@ export function LocalizationPanel({
             </div>
 
             <div style={saveRowStyle(uiScale)}>
+                <button className="toolbar-btn" disabled={busy || !ready || !sourceReady || visibleReviewCount === 0} onClick={() => void draft.handleMarkReviewed(filteredRows)} style={actionButtonStyle(uiScale, !sourceReady || visibleReviewCount === 0)} type="button">Mark Reviewed ({visibleReviewCount})</button>
                 <input
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="Filter line IDs or text..."
@@ -277,8 +298,8 @@ export function LocalizationPanel({
                 />
                 <button
                     className="toolbar-btn"
-                    disabled={busy || !ready || visibleMissingCount === 0 || !selectedLocale}
-                    onClick={() => draft.handleFillMissing(filteredRows)}
+                    disabled={busy || !ready || !sourceReady || visibleMissingCount === 0 || !selectedLocale}
+                    onClick={() => void draft.handleFillMissing(filteredRows)}
                     style={actionButtonStyle(uiScale, visibleMissingCount === 0 || !selectedLocale)}
                     title="Create visible missing locale entries from source text"
                     type="button"
@@ -288,7 +309,7 @@ export function LocalizationPanel({
                 </button>
                 <button
                     className="toolbar-btn"
-                    disabled={busy || !ready || visibleUnusedCount === 0 || !selectedBundle}
+                    disabled={busy || !ready || !sourceReady || visibleUnusedCount === 0 || !selectedBundle}
                     onClick={() => setShowPruneUnusedDialog(true)}
                     style={actionButtonStyle(uiScale, visibleUnusedCount === 0 || !selectedBundle)}
                     title="Prune visible unused locale entries"
@@ -323,6 +344,39 @@ export function LocalizationPanel({
                     <Upload size={14 * uiScale} />
                     <span>Import Drafts</span>
                 </button>
+                <select
+                    aria-label="Translator format"
+                    disabled={busy}
+                    onChange={event => setTranslatorFormat(event.target.value as LocalizationExchangeFormat)}
+                    style={inputStyle(uiScale)}
+                    value={translatorFormat}
+                >
+                    <option value="csv">CSV</option>
+                    <option value="po">Gettext PO</option>
+                    <option value="xliff">XLIFF 2.0</option>
+                </select>
+                <button
+                    className="toolbar-btn"
+                    disabled={busy || !ready || !canExportExchange || !selectedLocale}
+                    onClick={() => void draft.handleExportExchange(translatorFormat, filteredRows)}
+                    style={actionButtonStyle(uiScale, !canExportExchange || !selectedLocale)}
+                    title={`Export visible localization rows as ${formatLabel}`}
+                    type="button"
+                >
+                    <Download size={14 * uiScale} />
+                    <span>Export {formatLabel}</span>
+                </button>
+                <button
+                    className="toolbar-btn"
+                    disabled={busy || !ready || !selectedLocale}
+                    onClick={() => void draft.handleImportExchange(translatorFormat)}
+                    style={actionButtonStyle(uiScale, !selectedLocale)}
+                    title={`Review translator ${formatLabel} before applying unsaved locale drafts`}
+                    type="button"
+                >
+                    <Upload size={14 * uiScale} />
+                    <span>Import {formatLabel}</span>
+                </button>
                 <button
                     className="toolbar-btn primary"
                     disabled={busy || !ready || dirtyEntryCount === 0 || !selectedLocale}
@@ -336,68 +390,42 @@ export function LocalizationPanel({
                 </button>
             </div>
 
+            <div style={{ color: t.text.faint, fontSize: `${11 * uiScale}px` }}>
+                {translatorFormat === 'csv' && 'In CSV, edit the value column and keep the other columns unchanged. Spreadsheet-safe text prefixes are restored on import.'}
+                {translatorFormat === 'po' && 'In PO, edit msgstr and keep msgid and msgctxt unchanged. Blank and fuzzy targets are skipped. Add #. Zerith-Empty-Target for a deliberate blank.'}
+                {translatorFormat === 'xliff' && 'In XLIFF 2.0, edit the plain-text target. Keep the unit ID and source unchanged, and use one segment per unit.'}
+            </div>
+
             {localeIds.length === 0 ? (
                 <div style={{ color: t.text.faint, fontStyle: 'italic' }}>No locale bundle is registered in this project.</div>
             ) : undefined}
 
-            {filteredRows.map((row) => {
+            {filteredRows.map(row => {
                 const key = toLocalizationEntryKey(row.namespace, row.lineId);
-                const draftValue = draftValues[key] ?? row.value;
-                return (
-                    <div key={key} style={rowStyle(uiScale)}>
-                        <div style={rowHeaderStyle(uiScale)}>
-                            <div style={{ minWidth: 0 }}>
-                                <div style={{ color: t.text.primary, fontWeight: 700, overflowWrap: 'anywhere' }}>{row.lineId}</div>
-                                <div style={{ color: t.text.faint, fontSize: `${11 * uiScale}px`, overflowWrap: 'anywhere' }}>
-                                    {row.namespace} - {formatLocalizationRowKind(row.kind)}
-                                </div>
-                            </div>
-                            <span style={statusBadgeStyle(row.status, uiScale)}>{row.status}</span>
-                        </div>
-                        <div style={comparisonGridStyle(uiScale)}>
-                            <div style={comparisonColumnStyle(uiScale)}>
-                                <span style={comparisonLabelStyle(uiScale)}>Source</span>
-                                <div style={sourceTextStyle(uiScale)}>
-                                    {row.status === 'unused' ? 'Unused locale entry; no matching source line was found.' : row.sourceText}
-                                </div>
-                            </div>
-                            <div style={comparisonColumnStyle(uiScale)}>
-                                <span style={comparisonLabelStyle(uiScale)}>{selectedLocale || 'Locale'}</span>
-                                <div style={sourceTextStyle(uiScale)}>
-                                    {draftValue || 'Missing locale entry'}
-                                </div>
-                            </div>
-                        </div>
-                        <textarea
-                            aria-label={`Translation ${key}`}
-                            disabled={!ready}
-                            onChange={(event) => handleDraftChange(key, event.currentTarget.value)}
-                            rows={3}
-                            style={textareaStyle(uiScale, key in draftValues)}
-                            value={draftValue}
-                        />
-                        <div style={locationListStyle(uiScale)}>
-                            {row.locations.slice(0, 3).map((location, index) => (
-                                <button
-                                    className="toolbar-btn"
-                                    key={`${key}-${location.sceneName}-${index}`}
-                                    onClick={() => void openSourceLocation(location)}
-                                    style={locationButtonStyle(uiScale)}
-                                    title="Open source command"
-                                    type="button"
-                                >
-                                    <ExternalLink size={12 * uiScale} />
-                                    <span>{location.sceneName} @ {location.path.join('.')}</span>
-                                </button>
-                            ))}
-                            {row.locations.length > 3 ? (
-                                <span style={{ color: t.text.faint, fontSize: `${11 * uiScale}px` }}>+{row.locations.length - 3} more</span>
-                            ) : undefined}
-                        </div>
-                    </div>
-                );
+                return <LocalizationEntryRow busy={busy} dirty={Object.hasOwn(draftValues, key)} draftValue={ownLocalizationValue(draftValues, key) ?? row.value} key={key}
+                    locale={selectedLocale} onChange={value => handleDraftChange(key, value)} onEditVoice={localeIds.includes(selectedLocale) && row.kind === 'dialogue' && row.reviewStatus !== 'conflict' ? () => setVoiceRequest({ key, owner: resourceOwner }) : undefined}
+                    onOpen={location => void openSourceLocation(location)}
+                    onReview={() => void draft.handleMarkReviewed([row])} ready={ready} row={row} sourceReady={sourceReady} uiScale={uiScale} />;
             })}
 
+            <ConfirmDialog cancelText="Cancel" confirmText="Apply Drafts" message={draft.jsonReview ? [
+                `Import ${draft.jsonReview.fileName} into ${selectedLocale}? ${draft.jsonReview.review.changes.length} of ${draft.jsonReview.review.entries.length} entries change. Nothing is saved until Save Locale.`,
+                `${draft.jsonReview.review.untracked} entries lack complete source context; new or changed targets will be untracked. Changed targets require explicit review.`,
+                ...draft.jsonReview.review.changes.map(entry => `${entry.namespace}:${entry.lineId}\nCurrent: ${entry.previousValue}\nJSON: ${entry.value}`),
+            ].join('\n\n') : ''} onCancel={draft.cancelJsonImport} onConfirm={() => void draft.confirmJsonImport()} open={Boolean(draft.jsonReview)} title="Review JSON import" />
+            <ConfirmDialog
+                cancelText="Cancel"
+                confirmText="Apply Drafts"
+                message={exchangeReview ? [
+                    `Import ${exchangeReview.fileName} into ${selectedLocale}? ${exchangeReview.review.changes.length} of ${exchangeReview.review.entries.length} entries change. Nothing is saved until Save Locale.`,
+                    ...(exchangeReview.skipped ? [`Skipped ${exchangeReview.skipped} ${exchangeReview.skipped === 1 ? 'entry' : 'entries'} without an applicable target.`] : []),
+                    ...exchangeReview.review.changes.map(entry => `${entry.namespace}:${entry.lineId}\nCurrent: ${entry.previousValue}\n${reviewLabel}: ${entry.value}`),
+                ].join('\n\n') : ''}
+                onCancel={draft.cancelExchangeImport}
+                onConfirm={() => void draft.confirmExchangeImport()}
+                open={Boolean(exchangeReview)}
+                title={`Review ${reviewLabel ?? formatLabel} import`}
+            />
             <ConfirmDialog
                 cancelText="Cancel"
                 confirmText="Prune"

@@ -25,3 +25,27 @@ describe('default save input errors', () => {
         await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith('Game Loaded!'));
     });
 });
+
+
+it('fences duplicate rollback inputs and reports an adopted presentation failure before retry', async () => {
+    const events = new EventBus(); const show = vi.fn();
+    let reject!: (error: Error) => void;
+    const handle = {};
+    const restoreCheckpoint = vi.fn().mockImplementationOnce(() => new Promise<void>((_resolve, fail) => { reject = fail; })).mockImplementation(() => Promise.resolve());
+    bindDefaultInputEvents({ checkpoints: { backTarget: () => handle }, events, flow: {}, isStarted: true, notifications: { show }, overlay: { isOpen: false }, restoreCheckpoint, saves: {} } as unknown as Engine);
+    events.emit('input:rollback'); events.emit('input:rollback');
+    expect(restoreCheckpoint).toHaveBeenCalledExactlyOnceWith(handle);
+    reject(new Error('Presentation could not be restored.'));
+    await vi.waitFor(() => expect(show).toHaveBeenCalledWith('Presentation could not be restored.'));
+    events.emit('input:rollback');
+    expect(restoreCheckpoint).toHaveBeenCalledTimes(2);
+});
+
+it('ignores rollback behind menus, before start and without an earlier moment', () => {
+    const events = new EventBus(); const restoreCheckpoint = vi.fn();
+    const engine = { checkpoints: { backTarget: () => {} }, events, flow: {}, isStarted: false, notifications: { show: vi.fn() }, overlay: { isOpen: false }, restoreCheckpoint, saves: {} };
+    bindDefaultInputEvents(engine as unknown as Engine);
+    events.emit('input:rollback'); engine.isStarted = true; engine.overlay.isOpen = true;
+    events.emit('input:rollback'); engine.overlay.isOpen = false; events.emit('input:rollback');
+    expect(restoreCheckpoint).not.toHaveBeenCalled();
+});

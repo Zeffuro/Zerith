@@ -18,12 +18,15 @@ export {EngineConfigSchema} from './schemas';
 
 export interface AccessibilityConfig {
     announceDialogue?: DialogueAnnouncementHandler;
+    backgroundOpacity?: number;
     captions?: boolean;
     highContrast?: boolean;
     reducedMotion?: boolean;
     selfVoicing?: boolean;
+    textOpacity?: number;
     textScale?: number;
     typewriterSpeedMultiplier?: number;
+    uiScale?: number;
 }
 
 export interface EngineConfig {
@@ -48,11 +51,14 @@ export interface EngineConfig {
 
 export type EngineConfigFile = z.infer<typeof EngineConfigSchema>;
 
+export type PlayerButtonArtRole = 'back' | 'menu' | 'settings';
+
 export interface PlayerConfig {
     accentColor?: number | string;
     actionLabels?: Partial<Record<PlayerMenuAction, string>>;
     background?: string;
     backgroundOpacity?: number;
+    buttonArt?: Partial<Record<PlayerButtonArtRole, string>>;
     buttonColor?: number | string;
     buttonHeight?: number;
     cornerStyle?: 'pill' | 'rounded' | 'square';

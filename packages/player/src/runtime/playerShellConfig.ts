@@ -1,9 +1,12 @@
+import type { PlayerButtonArtRole } from '@zeffuro/zerith-core';
+
 export type PlayerPauseAction = 'history' | 'load' | 'resume' | 'save' | 'settings' | 'title';
 export interface PlayerShellConfig {
     accentColor: string;
     actionLabels?: Partial<Record<PlayerPauseAction | PlayerTitleAction, string>>;
     background?: string;
     backgroundOpacity: number;
+    buttonArt?: Partial<Record<PlayerButtonArtRole, string>>;
     buttonColor: string;
     buttonHeight: number;
     cornerStyle: 'pill' | 'rounded' | 'square';
@@ -27,6 +30,7 @@ export type PlayerTitleAction = 'continue' | 'load' | 'new-game' | 'settings';
 
 const TITLE_ACTIONS: PlayerTitleAction[] = ['new-game', 'continue', 'load', 'settings'];
 const PAUSE_ACTIONS: PlayerPauseAction[] = ['resume', 'save', 'load', 'history', 'settings', 'title'];
+const BUTTON_ART_ROLES: PlayerButtonArtRole[] = ['back', 'menu', 'settings'];
 
 export function normalizePlayerAccentColor(value: unknown): string | undefined {
     if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xFF_FF_FF) {
@@ -49,9 +53,21 @@ export function normalizePlayerBackground(value: unknown): string | undefined {
     }
 }
 
+export function normalizePlayerButtonArt(value: unknown): PlayerShellConfig['buttonArt'] {
+    const input = plainRecord(value);
+    if (!input) return;
+    const art: NonNullable<PlayerShellConfig['buttonArt']> = {};
+    for (const role of BUTTON_ART_ROLES) {
+        const path = normalizePlayerBackground(boundedText(input[role], 2048));
+        if (path && /\.(?:avif|jpe?g|png|svg|webp)$/iu.test(decodeURIComponent(path))) art[role] = path;
+    }
+    return Object.keys(art).length > 0 ? art : undefined;
+}
+
 export function normalizePlayerShellConfig(player?: unknown, manifestTitle?: string): PlayerShellConfig {
     const input = plainRecord(player) ?? {};
     const background = normalizePlayerBackground(input.background);
+    const buttonArt = normalizePlayerButtonArt(input.buttonArt);
     const subtitle = boundedText(input.subtitle, 240);
     const actionLabels = normalizeActionLabels(input.actionLabels);
     return {
@@ -69,6 +85,7 @@ export function normalizePlayerShellConfig(player?: unknown, manifestTitle?: str
         titleAlignment: enumValue(input.titleAlignment, ['left', 'center', 'right'], 'left'),
         ...(actionLabels ? { actionLabels } : {}),
         ...(background ? { background } : {}),
+        ...(buttonArt ? { buttonArt } : {}),
         enabled: booleanValue(input.enabled, true),
         pauseActions: normalizeActions(input.pauseActions, PAUSE_ACTIONS, 'resume'),
         rememberSettings: booleanValue(input.rememberSettings, true),

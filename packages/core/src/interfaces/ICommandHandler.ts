@@ -1,4 +1,5 @@
 import type { BaseCommand, CommandType } from '../types/Commands';
+import type { ExecutionContext } from '../types/ExecutionContext';
 
 export type CommandHandlerConstructor =
     new (...arguments_: unknown[]) => RegisteredCommandHandler;
@@ -14,7 +15,8 @@ export interface ICommandHandler<
 > {
     autoNext?: boolean;
     destroy?(): Promise<void> | void;
-    execute(command: T): Promise<void> | void;
+    execute(command: T, context?: ExecutionContext): Promise<void> | void;
+    onAdvance?(): void;
     reset?(): void;
     type: T['type'];
 }

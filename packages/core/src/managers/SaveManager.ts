@@ -1,20 +1,39 @@
+import type { Engine } from '../Engine';
 import type { SpriteState } from '../handlers/SpriteHandler';
 import type { WeatherEffectState } from '../handlers/WeatherHandler';
 import type { ISaveManager } from '../interfaces/managers';
 import type { IStorageProvider } from '../interfaces/providers';
+import type { PortableRollbackSuffix } from '../runtime/portableRollbackSuffix';
+import type { RenderedChoice } from '../runtime/reproducerRender';
+import type { NarrativeSaveState } from '../runtime/saveNarrativeState';
 import type { ContentSchemaVersion } from '../schemas/contentVersionSchemas';
 import type { Serializable, SystemState } from '../types';
 import type { FlowContinuation } from './flowContinuation';
 import type { HistoryEntry } from './HistoryManager';
 
+import { sameContinuationJson } from '../runtime/continuationContent';
+import { markDiscardedRollbackHistory } from '../runtime/discardedRollbackHistory';
+import { hasActiveEngineRestore } from '../runtime/engineRestoreOperation';
+import { captureNativeRestoreIdentity } from '../runtime/engineRestoreOwnership';
+import { jointRestoreParticipants } from '../runtime/jointRestoreRegistry';
+import { nativeCheckpointBindings } from '../runtime/nativeCheckpointBindings';
+import { readNativeChoicePresentation } from '../runtime/nativeShownChoice';
+import { decodeStoredSaveSlot } from '../runtime/portableRollbackSuffix';
+import { assertReproducerContinuation, parseReproducerSave } from '../runtime/reproducerValidation';
+import { captureSaveNarrative, captureSavePrimary, isSaveNarrativeSource, parseNarrativeSaveState, registerSaveNarrativeConsumer } from '../runtime/saveNarrativeState';
+import { CURRENT_SAVE_SCHEMA_VERSION } from '../runtime/saveSchemaVersion';
+import { SchemaRegistry } from '../schemas';
 import { CURRENT_CONTENT_SCHEMA_VERSION, LEGACY_CONTENT_SCHEMA_VERSION } from '../schemas/contentVersionSchemas';
 import { createDefaultSystemState } from '../types';
 import { deepClone } from '../utils/deepClone';
 import { isCursor, parseFlowContinuation } from './flowContinuation';
+import { normalizeHistoryEntry } from './HistoryManager';
 import { buildSavePreviewMeta, buildSaveThumbnailMeta } from './savePresentationMeta';
+import { type SaveResult, writeSaveStorage } from './saveStorage';
 
+export { CURRENT_SAVE_SCHEMA_VERSION } from '../runtime/saveSchemaVersion';
 export { buildSavePreviewMeta, buildSaveThumbnailMeta, isSaveThumbnailDataUrl } from './savePresentationMeta';
-export const CURRENT_SAVE_SCHEMA_VERSION = 2 as const;
+export type { SaveResult } from './saveStorage';
 export const LEGACY_SAVE_SCHEMA_VERSION = 0 as const;
 
 export interface SaveContext {
@@ -54,7 +73,7 @@ export interface SaveOptions {
     label?: string;
 }
 
-export type SaveSchemaVersion = 1 | typeof CURRENT_SAVE_SCHEMA_VERSION | typeof LEGACY_SAVE_SCHEMA_VERSION;
+export type SaveSchemaVersion = 1 | 2 | typeof CURRENT_SAVE_SCHEMA_VERSION | typeof LEGACY_SAVE_SCHEMA_VERSION;
 export type SaveSlotKind = 'bookmark' | 'chapter' | 'manual';
 
 export interface SaveState {
@@ -62,10 +81,50 @@ export interface SaveState {
     continuation?: FlowContinuation;
     index: number;
     meta: SaveMeta;
+    narrative?: NarrativeSaveState;
+    rollback?: PortableRollbackSuffix;
     saveSchemaVersion?: SaveSchemaVersion;
     sceneName: string;
     state: Record<string, Serializable>;
     system: SystemState;
+}
+
+const reproducerSaveVersions = new WeakMap<object, () => ContentSchemaVersion | undefined>();
+
+export function captureNativeReproducerSave(engine: Engine, owns: () => boolean): { renderedChoice?: RenderedChoice } & SaveState {
+    const identity = captureNativeRestoreIdentity(engine);
+    if (!identity || hasActiveEngineRestore(engine) || !nativeCheckpointBindings(engine)) throw new Error('A settled native Preview is required.');
+    const model = jointRestoreParticipants(engine.scenes, engine.flow);
+    const catalog = model.scene.catalog();
+    const presentation = model.flow.reproducerPresentation();
+    const revision = SchemaRegistry.revision;
+    const saves = engine.saves, version = reproducerSaveVersions.get(saves);
+    if (!version || !isSaveNarrativeSource(saves, engine) || !catalog || !presentation || model.scene.isLoading()) throw new Error('Wait for an owned dialogue or shown choice before capturing a preview snapshot.');
+    const check = (primary: () => boolean) => {
+        const current = () => identity() && reproducerSaveVersions.get(saves) === version && !hasActiveEngineRestore(engine) && SchemaRegistry.revision === revision
+            && primary() && !model.scene.isLoading() && presentation.current();
+        if (!current() || owns() !== true || !current()) throw new Error('Preview snapshot ownership changed during capture.');
+    };
+    const { continuation, current, index, narrative, payload, sceneName } = captureSavePrimary(engine, check);
+    const provenance = continuation.provenance?.replay;
+    if (!isCursor(index) || !continuation.replay || continuation.replay.kind !== presentation.kind || provenance?.origin.kind !== 'authored'
+        || sceneName !== presentation.context.executionScene || !sameContinuationJson(provenance, presentation.context.provenance, { spent: 0 })
+        || !sameContinuationJson(continuation.replay.command, presentation.command, { spent: 0 })) throw new Error('Exact authored replay provenance is unavailable.');
+    check(current);
+    const contentSchemaVersion = version();
+    if (contentSchemaVersion !== LEGACY_CONTENT_SCHEMA_VERSION && contentSchemaVersion !== CURRENT_CONTENT_SCHEMA_VERSION) throw new Error('The native save content version is unavailable.');
+    const history = payload.history.map(({ speaker, text, timestamp }) => ({ speaker, text, timestamp }));
+    const shown = presentation.kind === 'choice' ? readNativeChoicePresentation(engine.flow, presentation.context) : undefined;
+    const renderedChoice = shown && { labels: shown.options.map(option => option.label), selected: shown.selected };
+    const save = parseReproducerSave({
+        contentSchemaVersion, continuation, index, meta: { contentSchemaVersion, savedAt: 0, saveSchemaVersion: CURRENT_SAVE_SCHEMA_VERSION, sceneName, slot: 0 },
+        narrative, saveSchemaVersion: CURRENT_SAVE_SCHEMA_VERSION, sceneName, state: payload.state, system: withOptionalHistory(payload.system, history),
+        ...(renderedChoice && { renderedChoice }),
+    });
+    check(current);
+    assertReproducerContinuation(save.continuation, sceneName, unit => catalog.read(unit));
+    check(current);
+    return save;
 }
 
 const SAVE_HISTORY_MAX_ENTRIES = 200;
@@ -102,6 +161,10 @@ export class SaveManager implements ISaveManager {
         this.context = context;
         this.storage = storage;
         this.prefix = prefix;
+        if (new.target === SaveManager) {
+            registerSaveNarrativeConsumer(this);
+            reproducerSaveVersions.set(this, () => this.destroyed ? undefined : this.context.getContentSchemaVersion?.() ?? LEGACY_CONTENT_SCHEMA_VERSION);
+        }
     }
 
     public deleteSlot(slot: number) {
@@ -112,6 +175,7 @@ export class SaveManager implements ISaveManager {
 
     public destroy(): void {
         this.destroyed = true;
+        reproducerSaveVersions.delete(this);
     }
 
     public getMeta(slot: number): SaveMeta | undefined {
@@ -177,17 +241,19 @@ export class SaveManager implements ISaveManager {
         }
     }
 
-    public save(slot: number = 1, labelOrOptions?: SaveOptions | string) {
+    public save(slot: number = 1, labelOrOptions?: SaveOptions | string): SaveResult | undefined {
         if (this.destroyed) return;
-        const index = this.context.getLastSavePoint();
+        const native = captureSaveNarrative(this);
+        const index = native?.index ?? this.context.getLastSavePoint();
         if (!isCursor(index)) throw new Error('Cannot save an invalid scene cursor.');
-        const continuation = this.context.getFlowContinuation?.();
-        if (continuation !== undefined && !parseFlowContinuation(continuation)) throw new Error('Cannot save an invalid continuation.');
+        const requestedContinuation = native?.continuation ?? this.context.getFlowContinuation?.();
+        const continuation = requestedContinuation === undefined ? undefined : parseFlowContinuation(requestedContinuation, reason => this.context.logWarn(reason));
+        if (requestedContinuation !== undefined && !continuation) throw new Error('Cannot save an invalid continuation.');
         const options = normalizeSaveOptions(labelOrOptions);
-        const currentSceneName = this.context.getCurrentSceneName();
+        const currentSceneName = native?.sceneName ?? this.context.getCurrentSceneName();
         const contentSchemaVersion = this.context.getContentSchemaVersion?.() ?? LEGACY_CONTENT_SCHEMA_VERSION;
-        const systemSnapshot = deepClone(this.context.getSystemSnapshot());
-        const historySnapshot = normalizeSaveHistoryEntries(
+        const systemSnapshot = native?.payload.system ?? deepClone(this.context.getSystemSnapshot());
+        const historySnapshot = native?.payload.history ?? normalizeSaveHistoryEntries(
             this.context.getHistorySnapshot?.() ?? systemSnapshot.history
         );
         const bookmarkId = normalizeSaveMetaString(options.bookmarkId);
@@ -209,21 +275,31 @@ export class SaveManager implements ISaveManager {
         };
 
         const saveData: SaveState = {
+            ...(native?.rollback ? { rollback: native.rollback } : {}),
+            ...(native ? { narrative: native.narrative } : {}),
             ...(continuation === undefined ? {} : { continuation: deepClone(continuation) }),
             contentSchemaVersion,
             index,
             meta,
             saveSchemaVersion: CURRENT_SAVE_SCHEMA_VERSION,
             sceneName: currentSceneName,
-            state: deepClone(this.context.getStateSnapshot()),
+            state: native?.payload.state ?? deepClone(this.context.getStateSnapshot()),
             system: withOptionalHistory({
                 ...systemSnapshot,
-                items: this.context.serializeItems(),
+                items: native?.payload.system.items ?? this.context.serializeItems(),
             }, historySnapshot),
         };
 
-        this.storage.setItem(`${this.prefix}_${slot}`, JSON.stringify(saveData));
+        const result = writeSaveStorage(this.storage, `${this.prefix}_${slot}`, saveData, () => {
+            if (continuation && !parseFlowContinuation(continuation, reason => this.context.logWarn(reason))) throw new Error('Cannot save a continuation rejected by fresh validation.');
+            if (this.destroyed || (native && !native.current())) throw new Error('Narrative save ownership changed before writing.');
+        });
+        if (result.historyOmitted) {
+            try { this.context.logWarn('Earlier moments omitted because save storage is full.'); }
+            catch { /* A completed primary save survives optional diagnostics. */ }
+        }
         this.context.logInfo(`Game saved to slot ${slot}`);
+        return result;
     }
 
     public saveGlobalState(state: Record<string, Serializable>): void {
@@ -280,7 +356,7 @@ export class SaveManager implements ISaveManager {
     }
 
     private isSaveSchemaVersion(value: unknown): value is SaveSchemaVersion {
-        return typeof value === 'number' && [1, CURRENT_SAVE_SCHEMA_VERSION, LEGACY_SAVE_SCHEMA_VERSION].includes(value);
+        return typeof value === 'number' && [1, 2, CURRENT_SAVE_SCHEMA_VERSION, LEGACY_SAVE_SCHEMA_VERSION].includes(value);
     }
 
     private isSaveSlotKind(value: unknown): value is SaveSlotKind {
@@ -315,14 +391,17 @@ export class SaveManager implements ISaveManager {
 
     private parseSaveState(json: string): SaveState | undefined {
         try {
-            const parsed: unknown = JSON.parse(json);
-            if (!this.isRecord(parsed)) return undefined;
+            const decoded = decodeStoredSaveSlot(json);
+            if (!decoded) return undefined;
+            const parsed = decoded.slot;
             if (!isCursor(parsed.index)) return undefined;
             if (typeof parsed.sceneName !== 'string') return undefined;
             if (!this.isSerializableRecord(parsed.state)) return undefined;
             if (parsed.saveSchemaVersion !== undefined && !this.isSaveSchemaVersion(parsed.saveSchemaVersion)) return undefined;
-            const continuation = parsed.continuation === undefined ? undefined : parseFlowContinuation(parsed.continuation);
-            if (parsed.continuation !== undefined && (!continuation || parsed.saveSchemaVersion !== CURRENT_SAVE_SCHEMA_VERSION)) return undefined;
+            const continuation = parsed.continuation === undefined ? undefined : parseFlowContinuation(parsed.continuation, reason => this.context.logWarn(reason));
+            if (parsed.continuation !== undefined && (!continuation || (parsed.saveSchemaVersion !== 2 && parsed.saveSchemaVersion !== CURRENT_SAVE_SCHEMA_VERSION))) return undefined;
+            const narrative = parsed.saveSchemaVersion === CURRENT_SAVE_SCHEMA_VERSION && Object.hasOwn(parsed, 'narrative') ? parseNarrativeSaveState(parsed.narrative) : undefined;
+            const rollback = narrative ? decoded.readRollback() : undefined;
 
             const meta = parsed.meta;
             if (meta !== undefined && !this.isSaveMeta(meta)) return undefined;
@@ -342,7 +421,9 @@ export class SaveManager implements ISaveManager {
 
             const parsedSystem = this.toSystemState(parsed.system);
 
-            return {
+            const result: SaveState = {
+                ...(rollback ? { rollback } : {}),
+                ...(narrative ? { narrative } : {}),
                 ...(continuation === undefined ? {} : { continuation }),
                 contentSchemaVersion,
                 index: parsed.index,
@@ -356,6 +437,8 @@ export class SaveManager implements ISaveManager {
                 state: this.sanitizeUserState(parsed.state),
                 system: parsedSystem ?? this.readLegacySystemState(parsed.state),
             };
+            if (decoded.hasRollback && !rollback) markDiscardedRollbackHistory(result);
+            return result;
         } catch {
             return undefined;
         }
@@ -412,7 +495,7 @@ export class SaveManager implements ISaveManager {
         const sanitized: Record<string, Serializable> = {};
         for (const [key, value] of Object.entries(state)) {
             if (!LEGACY_SYSTEM_KEYS.has(key)) {
-                sanitized[key] = value;
+                Object.defineProperty(sanitized, key, { configurable: true, enumerable: true, value, writable: true });
             }
         }
         return sanitized;
@@ -437,6 +520,10 @@ export class SaveManager implements ISaveManager {
 
         if (typeof value.bgm === 'string') {
             state.bgm = value.bgm;
+        }
+
+        if (typeof value.fadeAlpha === 'number' && Number.isFinite(value.fadeAlpha) && value.fadeAlpha >= 0 && value.fadeAlpha <= 1) {
+            state.fadeAlpha = value.fadeAlpha;
         }
 
         if (Array.isArray(value.items) && value.items.every((item) => typeof item === 'string')) {
@@ -500,7 +587,7 @@ export class SaveManager implements ISaveManager {
             const preset = this.toWeatherPreset(entry.preset);
             if (!preset) continue;
 
-            weather[id] = {
+            const effect: WeatherEffectState = {
                 alpha: typeof entry.alpha === 'number' ? entry.alpha : undefined,
                 angle: typeof entry.angle === 'number' ? entry.angle : undefined,
                 color: typeof entry.color === 'number' ? entry.color : undefined,
@@ -512,22 +599,11 @@ export class SaveManager implements ISaveManager {
                 speed: typeof entry.speed === 'number' ? entry.speed : undefined,
                 wind: typeof entry.wind === 'number' ? entry.wind : undefined,
             };
+            Object.defineProperty(weather, id, { configurable: true, enumerable: true, value: effect, writable: true });
         }
 
         return weather;
     }
-}
-
-function isSaveHistoryEntry(value: unknown): value is HistoryEntry {
-    return typeof value === 'object'
-        && value !== null
-        && 'speaker' in value
-        && 'text' in value
-        && 'timestamp' in value
-        && typeof value.speaker === 'string'
-        && typeof value.text === 'string'
-        && typeof value.timestamp === 'number'
-        && Number.isFinite(value.timestamp);
 }
 
 function isWeatherPreset(value: unknown): value is WeatherEffectState['preset'] {
@@ -539,13 +615,8 @@ function normalizeSaveHistoryEntries(value: unknown): HistoryEntry[] {
 
     const entries: HistoryEntry[] = [];
     for (const entry of value) {
-        if (!isSaveHistoryEntry(entry)) continue;
-
-        entries.push({
-            speaker: entry.speaker,
-            text: entry.text,
-            timestamp: entry.timestamp,
-        });
+        const normalized = normalizeHistoryEntry(entry);
+        if (normalized) entries.push(normalized);
     }
 
     return entries.slice(-SAVE_HISTORY_MAX_ENTRIES);

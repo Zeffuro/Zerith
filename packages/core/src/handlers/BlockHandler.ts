@@ -1,5 +1,7 @@
 import type { IFlowManager } from '../interfaces/managers';
-import type { BaseCommand, CommandHandler } from '../types';
+import type { BaseCommand, CommandHandler, ExecutionContext } from '../types';
+
+import { injectChildren } from '../runtime/commandProvenance';
 
 export interface BlockCommand extends BaseCommand {
     commands: BaseCommand[];
@@ -15,8 +17,8 @@ export class BlockHandler implements CommandHandler<BlockCommand> {
         this.flow = flow;
     }
 
-    execute = (command: BlockCommand) => {
-        this.flow.injectCommands(command.commands);
+    execute = (command: BlockCommand, context?: ExecutionContext) => {
+        injectChildren(this.flow, command.commands, context, ['commands']);
         return Promise.resolve();
     };
 }

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[path = "../../../desktop-shared/accessibility.rs"]
+mod accessibility;
 mod archive;
 mod archive_bounds;
 mod window_state;
@@ -26,7 +28,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let protocol = Arc::clone(&archive);
     tauri::Builder::default()
         .register_uri_scheme_protocol("game", move |_, request| protocol.respond(request))
-        .invoke_handler(tauri::generate_handler![desktop_get_window_state, desktop_set_fullscreen])
+        .invoke_handler(tauri::generate_handler![
+            accessibility::accessibility_announce,
+            desktop_get_window_state,
+            desktop_set_fullscreen
+        ])
         .setup(move |app| {
             let metadata = &archive.metadata;
             let data_base = match std::env::var_os("ZERITH_PLAYER_DATA_DIR") {

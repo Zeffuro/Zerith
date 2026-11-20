@@ -3,12 +3,13 @@ import type { ProjectGet, ProjectIoSlice, ProjectScriptBridge } from '../types';
 import { fsReadTextFile } from '../../../services/fs';
 import { saveAllFiles } from '../../../services/saveAllFiles';
 import { saveWorkbenchTextFile as fsWriteTextFile } from '../../../services/saveWorkbenchFile';
+import { isWriterScenePath } from '../../../services/sceneDocuments/reader';
 import { serializeMacroEntries, serializeSceneCommands, visualTabSourceText } from '../../../services/visualWorkbenchContent';
 import { isRecord } from '../../../utils/typeGuards';
 import { useWorkbenchStore } from '../../useWorkbenchStore';
 import { prepareProjectOpen } from '../projectPreparation';
 
-export function createProjectIoSlice(get: ProjectGet, scriptBridge: ProjectScriptBridge): ProjectIoSlice {
+export function createProjectIoSlice(get: ProjectGet, scriptBridge: ProjectScriptBridge, onManifestRefreshFailed?: () => void): ProjectIoSlice {
     let openSequence = 0;
     return {
         openProjectFromManifest: async (manifestPath, prepared) => {
@@ -29,6 +30,11 @@ export function createProjectIoSlice(get: ProjectGet, scriptBridge: ProjectScrip
         saveActiveFileFromCurrentScript: async () => {
             const { activeFile, activeMacroName, editingAllMacrosFile, macroEntries, projectGeneration, projectPath } = get();
             if (!activeFile) return;
+            if (isWriterScenePath(activeFile)) {
+                const { saveWriterSceneDocument } = await import('../../../services/sceneDocuments/save');
+                await saveWriterSceneDocument(activeFile);
+                return;
+            }
             const isCurrent = () => get().projectGeneration === projectGeneration && get().projectPath === projectPath;
 
             const rootScript = scriptBridge.getRootScript();
@@ -44,6 +50,7 @@ export function createProjectIoSlice(get: ProjectGet, scriptBridge: ProjectScrip
                         if (tab) useWorkbenchStore.getState().updateTabContent(tab.id, content, { markDirty: false });
                         get().clearFileDirty(activeFile);
                     }
+                    if (isCurrent()) get().recordSavedMacros(activeFile, content);
                     return;
                 }
 
@@ -70,7 +77,7 @@ export function createProjectIoSlice(get: ProjectGet, scriptBridge: ProjectScrip
         },
 
         saveAllDirtyFiles: async () => {
-            return saveAllFiles(get);
+            return saveAllFiles(get, onManifestRefreshFailed);
         },
     };
 }

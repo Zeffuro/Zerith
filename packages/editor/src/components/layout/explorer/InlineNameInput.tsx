@@ -2,6 +2,7 @@ import { editorTheme as t } from '../../../theme/editorTheme';
 
 export function InlineNameInput({
                                     autoFocus = true,
+                                    label,
                                     onCancel,
                                     onChange,
                                     onSubmit,
@@ -9,6 +10,7 @@ export function InlineNameInput({
                                     value,
                                 }: {
     autoFocus?: boolean;
+    label: string;
     onCancel: () => void;
     onChange: (v: string) => void;
     onSubmit: () => Promise<void> | void;
@@ -17,6 +19,7 @@ export function InlineNameInput({
 }) {
     return (
         <input
+            aria-label={label}
             autoFocus={autoFocus}
             onBlur={() => void onSubmit()}
             onChange={(event) => onChange(event.target.value)}

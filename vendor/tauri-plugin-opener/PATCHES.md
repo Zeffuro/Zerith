@@ -1,12 +1,12 @@
 # Local opener maintenance
 
-Base: published `tauri-plugin-opener` 2.7.2, upstream tag
-[`opener-v2.7.2`](https://github.com/tauri-apps/plugins-workspace/tree/opener-v2.7.2/plugins/opener).
-Crate archive SHA256: `53810be1b4fed22bb6ac3f4cab5a2b80d9391d1af436bda145607532bc0bb219`.
+Base: published `tauri-plugin-opener` 2.7.3, upstream tag
+[`opener-v2.7.3`](https://github.com/tauri-apps/plugins-workspace/tree/opener-v2.7.3/plugins/opener).
+Crate archive SHA256: `54592c6718b42ab198bf11bda6a428a3553ca2f2f8e506df56f6a063ec328331`.
 Upstream licenses and `Cargo.toml.orig` are retained unchanged. Registry extraction
 metadata and the unused upstream standalone lockfile are omitted.
 
-The Linux/BSD implementation uses maintained zbus 6.1 instead of the retired
+The Linux/BSD implementation uses maintained zbus 6.3 instead of the retired
 standalone zvariant/zbus_names crates. Its synchronous API still runs D-Bus work
 on a dedicated thread; Windows, macOS, scopes, opening paths/URLs and command
 names retain upstream behavior. The previous default UnixExec/IBus session-bus

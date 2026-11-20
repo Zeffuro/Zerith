@@ -30,11 +30,11 @@ export function RecoveryDialog() {
         return () => { active = false; };
     }, []);
     const open = enabled && Boolean(offer || (!path && startupVisible && drafts.length > 0));
-    useDialogFocusTrap({ active: open, containerReference: reference });
+    useDialogFocusTrap({ active: open, containerReference: reference, onEscape: keepRecoveryDraft });
     if (!open) return;
     const button = styles.buttonBase(scale);
     return <div style={{ background: 'rgba(0,0,0,.5)', display: 'grid', inset: 0, padding: 16, placeItems: 'center', position: 'fixed', zIndex: 2200 }}>
-        <div aria-labelledby={titleId} aria-modal="true" onKeyDown={event => { if (event.key === 'Escape') keepRecoveryDraft(); }} ref={reference} role="dialog" style={{ background: t.bg.panel, border: `1px solid ${t.border.normal}`, borderRadius: t.radius.lg, color: t.text.primary, display: 'grid', gap: 12, maxHeight: '90vh', overflowY: 'auto', padding: 20, width: 'min(900px, 100%)' }} tabIndex={-1}>
+        <div aria-labelledby={titleId} aria-modal="true" ref={reference} role="dialog" style={{ background: t.bg.panel, border: `1px solid ${t.border.normal}`, borderRadius: t.radius.lg, color: t.text.primary, display: 'grid', gap: 12, maxHeight: '90vh', overflowY: 'auto', padding: 20, width: 'min(900px, 100%)' }} tabIndex={-1}>
             <h2 id={titleId} style={{ fontSize: 18, margin: 0 }}>Recover unsaved work</h2>
             <p style={{ margin: 0 }}>Review the saved draft before restoring. Restored edits stay unsaved until you save them.</p>
             {error || openError ? <p role="alert" style={{ color: t.accent.red }}>{openError ?? error}</p> : undefined}

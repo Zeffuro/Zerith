@@ -14,4 +14,5 @@ export interface CharacterDefinition {
     schemaVersion?: 1 | 2;
     spritesheet?: SpritesheetConfig;
     talkAnimation?: string;
+    voiceVolume?: number;
 }

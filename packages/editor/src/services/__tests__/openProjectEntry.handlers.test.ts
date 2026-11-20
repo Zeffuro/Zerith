@@ -27,6 +27,59 @@ describe('openProjectEntry jsonCoordinator', () => {
         resetOpenProjectEntryMocks();
     });
 
+    it('refuses an obsolete debug scene owner before reading any source', async () => {
+        await openJsonEntry('/project/scenes/intro.json', { jsonHintKind: 'script' }, () => false);
+        expect(openProjectEntryMocks.fsReadTextFile).not.toHaveBeenCalled();
+        expect(openProjectEntryMocks.applyScriptFile).not.toHaveBeenCalled();
+    });
+
+    it('checks the debug owner after delayed IO before adopting source or opening a tab', async () => {
+        let current = true, resolve!: (text: string) => void;
+        openProjectEntryMocks.fsReadTextFile.mockImplementationOnce(() => new Promise<string>(done => { resolve = done; }));
+        const pending = openJsonEntry('/project/scenes/intro.json', { jsonHintKind: 'script' }, () => current);
+        current = false; resolve('[{"type":"wait"}]'); await pending;
+        expect(openProjectEntryMocks.applyScriptFile).not.toHaveBeenCalled();
+        expect(openProjectEntryMocks.executeWorkbenchOpenAction).not.toHaveBeenCalled();
+    });
+
+    it('does not open the old tab after source adoption callbacks retire its owner', async () => {
+        let current = true;
+        openProjectEntryMocks.fsReadTextFile.mockResolvedValueOnce('[{"type":"wait"}]');
+        openProjectEntryMocks.applyScriptFile.mockImplementationOnce(() => { current = false; });
+        await openJsonEntry('/project/scenes/intro.json', { forceView: 'timeline', jsonHintKind: 'script' }, () => current);
+        expect(openProjectEntryMocks.applyScriptFile).toHaveBeenCalledOnce();
+        expect(openProjectEntryMocks.executeWorkbenchOpenAction).not.toHaveBeenCalled();
+    });
+
+    it('does not open the old tab after a view callback retires its owner', () => {
+        let current = true;
+        openProjectEntryMocks.executeWorkbenchOpenAction.mockImplementationOnce(() => { current = false; });
+        openScriptTab('/project/scenes/intro.json', 'timeline', undefined, '[]', () => current);
+        expect(openProjectEntryMocks.executeWorkbenchOpenAction).toHaveBeenCalledOnce();
+        expect(openProjectEntryMocks.executeWorkbenchOpenAction).toHaveBeenCalledWith({ action: 'setScriptView', view: 'timeline' });
+    });
+
+    it.each([false, true])('keeps tab ownership throughout adoption, including focus ABA: %s', aba => {
+        openProjectEntryMocks.applyScriptFile.mockImplementationOnce(() => {
+            openProjectEntryMocks.activeTabId = 'newer';
+            for (const listener of openProjectEntryMocks.workbenchListeners) listener({ activeTabId: 'newer' });
+            if (aba) {
+                openProjectEntryMocks.activeTabId = undefined;
+                for (const listener of openProjectEntryMocks.workbenchListeners) listener({ activeTabId: undefined });
+            }
+        });
+        openProjectEntryMocks.fsReadTextFile.mockResolvedValueOnce('[{"type":"wait"}]');
+        return openJsonEntry('/project/scenes/intro.json', { forceView: 'timeline', jsonHintKind: 'script' }, () => true).then(() => {
+            expect(openProjectEntryMocks.executeWorkbenchOpenAction).not.toHaveBeenCalled(); expect(openProjectEntryMocks.workbenchListeners.size).toBe(0);
+        });
+    });
+
+    it('cleans the temporary tab observer after a failed source read', async () => {
+        openProjectEntryMocks.fsReadTextFile.mockRejectedValueOnce(new Error('Unavailable'));
+        await expect(openJsonEntry('/project/scenes/intro.json', undefined, () => true)).rejects.toThrow('Unavailable');
+        expect(openProjectEntryMocks.workbenchListeners.size).toBe(0); expect(openProjectEntryMocks.applyScriptFile).not.toHaveBeenCalled();
+    });
+
     it.each(['/other', '/project'])('does not apply a delayed scene after the project session changes to %s', async projectPath => {
         let resolve!: (text: string) => void;
         openProjectEntryMocks.fsReadTextFile.mockImplementationOnce(() => new Promise<string>(done => { resolve = done; }));

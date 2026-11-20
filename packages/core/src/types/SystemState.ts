@@ -13,6 +13,7 @@ export interface SystemState {
     background?: string;
     bgm?: string;
     dialogue?: DialogueState;
+    fadeAlpha?: number;
     history?: HistoryEntry[];
     items: string[];
     sprites: Record<string, SpriteState>;

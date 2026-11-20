@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, FileAudio, FileCode, FileJson, FileText, FolderGit2, FolderOpen, Image as ImageIcon, RefreshCcw, Settings } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
     createFileInDirectory,
@@ -24,6 +24,7 @@ import { resolveComponentScale, editorTheme as t } from '../../../theme/editorTh
 import { getSheetDescriptorPath, isSheetDescriptor } from '../../../utils/assetDescriptorUtilities';
 import { AUDIO_EXT, getExtension, IMG_EXT } from '../../../utils/assetTypes';
 import { ConfirmDialog } from '../../ConfirmDialog';
+import { contextMenuAnchor, isContextMenuKey } from '../KeyboardContextMenu';
 import {
     ExplorerContextMenu,
     type ExplorerContextMenuState,
@@ -128,6 +129,7 @@ function FileNode({
     const [children, setChildren] = useState<FsDirectoryEntry[]>([]);
     const [fullPath, setFullPath] = useState<string>('');
     const [context, setContext] = useState<ExplorerContextMenuState>();
+    const rowReference = useRef<HTMLDivElement>(null);
 
     const [isRenaming, setIsRenaming] = useState(false);
     const [renameDraft, setRenameDraft] = useState(entry.name);
@@ -148,18 +150,6 @@ function FileNode({
     useEffect(() => {
         void fsJoin(parentPath, entry.name).then(setFullPath);
     }, [parentPath, entry.name]);
-
-    useEffect(() => {
-        if (!context) return;
-        const onDown = () => setContext(undefined);
-        const onEscape = (event: KeyboardEvent) => event.key === 'Escape' && setContext(undefined);
-        document.addEventListener('mousedown', onDown);
-        document.addEventListener('keydown', onEscape);
-        return () => {
-            document.removeEventListener('mousedown', onDown);
-            document.removeEventListener('keydown', onEscape);
-        };
-    }, [context]);
 
     const loadChildren = useCallback(async () => {
         if (!fullPath || !entry.isDirectory) return;
@@ -268,7 +258,7 @@ function FileNode({
         await openDefault();
     };
 
-    const onContextMenu = (event: React.MouseEvent) => {
+    const onContextMenu = (event: React.KeyboardEvent<HTMLDivElement> | React.MouseEvent<HTMLDivElement>) => {
         event.preventDefault();
         event.stopPropagation();
         if (!fullPath) return;
@@ -280,6 +270,7 @@ function FileNode({
         const canMoveAssetFolder = entry.isDirectory && !!assetUrl;
 
         setContext({
+            ...contextMenuAnchor(event),
             canMoveAsset,
             canMoveAssetFolder,
             canOpenAudiosheet,
@@ -360,22 +351,20 @@ function FileNode({
             },
             onClose: () => setContext(undefined),
             path: fullPath,
-            x: event.clientX,
-            y: event.clientY,
         });
     };
 
     const onRowKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-        if (event.key === 'F2' && !isRenaming) {
+        if (event.target !== event.currentTarget || isRenaming || !fullPath) return;
+        if (isContextMenuKey(event)) {
+            onContextMenu(event);
+        } else if (event.key === 'F2') {
             event.preventDefault();
             setIsRenaming(true);
             setRenameDraft(entry.name);
-            return;
-        }
-
-        if (event.key === 'Enter' && !entry.isDirectory && !isRenaming) {
+        } else if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            void openDefault();
+            if (!event.repeat) void handleClick();
         }
     };
 
@@ -392,6 +381,8 @@ function FileNode({
     return (
         <div>
             <div
+                aria-expanded={entry.isDirectory && !isRenaming ? isOpen : undefined}
+                aria-keyshortcuts={isRenaming ? undefined : 'Shift+F10 F2'}
                 onClick={() => {
                     void handleClick();
                 }}
@@ -403,6 +394,8 @@ function FileNode({
                 onMouseLeave={(event) => {
                     if (!isSelected) event.currentTarget.style.backgroundColor = 'transparent';
                 }}
+                ref={rowReference}
+                role={isRenaming ? undefined : 'button'}
                 style={{
                     alignItems: 'center',
                     backgroundColor: isSelected ? t.bg.selected : 'transparent',
@@ -412,11 +405,10 @@ function FileNode({
                     display: 'flex',
                     fontSize: 'inherit',
                     gap: `${6 * uiScale}px`,
-                    outline: 'none',
                     padding: `${4 * uiScale}px ${8 * uiScale}px`,
                     paddingLeft: `${(level * 12 + 8) * uiScale}px`,
                 }}
-                tabIndex={0}
+                tabIndex={isRenaming ? -1 : 0}
             >
                 {entry.isDirectory ? (
                     isOpen ? <ChevronDown color={t.text.muted} size={iconSize} /> : <ChevronRight color={t.text.muted} size={iconSize} />
@@ -430,9 +422,11 @@ function FileNode({
 
                 {isRenaming ? (
                     <InlineNameInput
+                        label={`Rename ${entry.name}`}
                         onCancel={() => {
                             setIsRenaming(false);
                             setRenameDraft(entry.name);
+                            requestAnimationFrame(() => rowReference.current?.focus());
                         }}
                         onChange={setRenameDraft}
                         onSubmit={commitRename}
@@ -474,10 +468,12 @@ function FileNode({
                 >
                     <span style={{ width: 14 * uiScale }} />
                     <InlineNameInput
+                        label={createMode === 'folder' ? 'New folder name' : 'New file name'}
                         onCancel={() => {
                             setCreateMode(undefined);
                             setCreateDraft('');
                             setCreateTargetDirectory(undefined);
+                            requestAnimationFrame(() => rowReference.current?.focus());
                         }}
                         onChange={setCreateDraft}
                         onSubmit={commitCreate}
@@ -587,21 +583,10 @@ function isFileCreateMode(mode: CreateMode): mode is CreateFileMode {
 
 function ProjectRootNode({ projectPath, uiScale }: { projectPath: string; uiScale: number }) {
     const [context, setContext] = useState<ExplorerContextMenuState>();
+    const rowReference = useRef<HTMLDivElement>(null);
     const [createMode, setCreateMode] = useState<CreateMode>();
     const [createDraft, setCreateDraft] = useState('');
     const projectName = getPathBasename(projectPath);
-
-    useEffect(() => {
-        if (!context) return;
-        const onDown = () => setContext(undefined);
-        const onEscape = (event: KeyboardEvent) => event.key === 'Escape' && setContext(undefined);
-        document.addEventListener('mousedown', onDown);
-        document.addEventListener('keydown', onEscape);
-        return () => {
-            document.removeEventListener('mousedown', onDown);
-            document.removeEventListener('keydown', onEscape);
-        };
-    }, [context]);
 
     const startCreate = (mode: CreateMode) => {
         setCreateMode(mode);
@@ -624,11 +609,12 @@ function ProjectRootNode({ projectPath, uiScale }: { projectPath: string; uiScal
         setCreateDraft('');
     };
 
-    const onContextMenu = (event: React.MouseEvent) => {
+    const onContextMenu = (event: React.KeyboardEvent<HTMLDivElement> | React.MouseEvent<HTMLDivElement>) => {
         event.preventDefault();
         event.stopPropagation();
 
         setContext({
+            ...contextMenuAnchor(event),
             canDelete: false,
             canDuplicate: false,
             canOpen: false,
@@ -665,15 +651,20 @@ function ProjectRootNode({ projectPath, uiScale }: { projectPath: string; uiScal
             },
             onClose: () => setContext(undefined),
             path: projectPath,
-            x: event.clientX,
-            y: event.clientY,
         });
     };
 
     return (
         <div>
             <div
+                aria-label={`Project actions for ${projectName}`}
+                onClick={onContextMenu}
                 onContextMenu={onContextMenu}
+                onKeyDown={(event) => {
+                    if (isContextMenuKey(event) || event.key === 'Enter' || event.key === ' ') onContextMenu(event);
+                }}
+                ref={rowReference}
+                role="button"
                 style={{
                     alignItems: 'center',
                     borderRadius: '3px',
@@ -685,6 +676,7 @@ function ProjectRootNode({ projectPath, uiScale }: { projectPath: string; uiScal
                     gap: `${6 * uiScale}px`,
                     padding: `${4 * uiScale}px ${8 * uiScale}px`,
                 }}
+                tabIndex={0}
             >
                 <ChevronDown color={t.text.muted} size={14 * uiScale} />
                 <FolderOpen color={t.icon.manifest} size={14 * uiScale} />
@@ -705,9 +697,11 @@ function ProjectRootNode({ projectPath, uiScale }: { projectPath: string; uiScal
                 >
                     <span style={{ width: 14 * uiScale }} />
                     <InlineNameInput
+                        label={createMode === 'folder' ? 'New folder name' : 'New file name'}
                         onCancel={() => {
                             setCreateMode(undefined);
                             setCreateDraft('');
+                            requestAnimationFrame(() => rowReference.current?.focus());
                         }}
                         onChange={setCreateDraft}
                         onSubmit={commitCreate}

@@ -1,4 +1,6 @@
 /// <reference types="node" />
+import type { CompiledContentManifest, GameManifest } from '@zeffuro/zerith-core';
+
 import { unzipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -13,14 +15,19 @@ import { browserFsAdapter } from '../fs/browserFsAdapter';
 import { prepareWebGameArtifacts } from '../webGameArtifacts';
 import { MemoryDirectoryHandle } from './browserFsAdapter.test-utilities';
 
-const native = vi.hoisted(() => ({ binaryReads: [] as string[], desktop: false, invoke: vi.fn() }));
+const native = vi.hoisted(() => ({
+    afterBinaryRead: undefined as ((path: string) => Promise<void>) | undefined,
+    binaryReads: [] as string[], desktop: false, invoke: vi.fn(),
+}));
 vi.mock('@zeffuro/zerith-core', async () => import('../../../../core/src/utils/ContentCompiler'));
 vi.mock('../runtime/runtimeEnvironment', () => ({ isTauriRuntime: () => native.desktop }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: native.invoke }));
 vi.mock('../fs', () => ({
     fsReadBinaryFile: async (path: string) => {
         native.binaryReads.push(path);
-        return new Uint8Array(await readFile(path));
+        const bytes = new Uint8Array(await readFile(path));
+        await native.afterBinaryRead?.(path);
+        return bytes;
     },
     fsReadDirectory: async (path: string) => {
         const entries = await readdir(path, { withFileTypes: true });
@@ -38,6 +45,7 @@ const fixtures = ['classic-vn-starter', 'example-game'];
 const temporaryDirectories: string[] = [];
 
 beforeEach(() => {
+    native.afterBinaryRead = undefined;
     native.binaryReads = [];
     native.invoke.mockImplementation(async (command: string, arguments_: { gamePath: string; paths: string[] }) => {
         if (command === 'hash_export_sources') {
@@ -61,6 +69,118 @@ afterEach(async () => {
 });
 
 describe('shared installed and browser web exports', () => {
+    it('keeps mixed writer/JSON source files intact with browser, native-prepared and CLI metadata parity', async () => {
+        const { directory, manifest, writer } = await mixedSourceFixture();
+        const prepared = await prepareWebGameArtifacts(directory);
+        const nativePrepared = await prepareWebGameArtifacts(directory, {}, { nativeProjectFiles: true });
+        const source = new URL('../../../../player/scripts/content-compiler.mjs', import.meta.url).href;
+        const cli = await import(source) as { compileGameContent: (path: string) => unknown };
+        const compiled = JSON.parse(decode(prepared.files['zerith.content.json'])) as {
+            assets: { all: { audio: string[]; textures: string[] } };
+            cache: { entries: Record<string, { hash: string; kind: string; size: number }> };
+            scenes: Record<string, { commandCount: number; localeNamespace?: string; nextScenes?: string[]; schemaVersion?: number }>;
+        };
+        expect(compiled).toEqual(cli.compileGameContent(directory));
+        expect(decode(nativePrepared.files['zerith.content.json'])).toBe(decode(prepared.files['zerith.content.json']));
+        expect(compiled.scenes.opening).toMatchObject({ commandCount: 3, localeNamespace: 'scene.opening', nextScenes: ['ending'], schemaVersion: 2 });
+        expect(compiled.scenes.legacy).not.toHaveProperty('schemaVersion');
+        expect(compiled.assets.all).toMatchObject({ audio: ['assets/chime.ogg'], textures: ['assets/bg.webp'] });
+        expect(compiled.cache.entries['scenes/opening.zerith']).toEqual({ hash: hashBytes(new TextEncoder().encode(writer)), kind: 'content', size: new TextEncoder().encode(writer).length });
+        expect(decode(prepared.files['scenes/opening.zerith'])).toBe(writer);
+        expect(decode(prepared.files['game.json'])).toBe(manifest);
+        const nativeSources = nativePrepared.nativeFiles.map(file => ({ ...file, sourcePath: file.sourcePath.replaceAll('\\', '/') }));
+        expect(nativeSources).toContainEqual({ path: 'scenes/opening.zerith', sourcePath: `${directory.replaceAll('\\', '/')}/scenes/opening.zerith` });
+        expect(nativeSources).toContainEqual({ path: 'game.json', sourcePath: `${directory.replaceAll('\\', '/')}/game.json` });
+        expect(nativePrepared.files).not.toHaveProperty('game.json');
+        expect(await readFile(path.join(directory, 'game.json'), 'utf8')).toBe(manifest);
+        expect(await readdir(path.join(directory, 'scenes'))).toEqual(['ending.json', 'legacy.json', 'opening.zerith']);
+    });
+
+    it('uses the same inventory for automatic voices in browser, native-prepared and CLI exports', async () => {
+        const { directory, manifest, writer } = await mixedSourceFixture();
+        const voiceMatching = { directory: 'assets/voice', extension: 'wav' };
+        const enabled = JSON.stringify({ ...(JSON.parse(manifest) as GameManifest), localization: { macroNamespaces: { entrance: 'cast.café' } }, voiceMatching });
+        await writeFile(path.join(directory, 'game.json'), enabled);
+        await writeFile(path.join(directory, 'macros.json'), JSON.stringify({ entrance: [
+            { lineId: 'opening.hello', text: 'Macro greeting', type: 'dialogue' },
+            { lineId: 'missing', text: 'Missing', type: 'dialogue' },
+            { lineId: 'duplicate', text: 'First', type: 'dialogue' },
+            { lineId: 'duplicate', text: 'Second', type: 'dialogue' },
+        ] }));
+        const matched = ['assets/voice/cast.café/opening.hello.wav', 'assets/voice/scene.opening/opening.hello.wav'];
+        const rejected = ['assets/voice/cast.café/duplicate.wav', 'assets/voice/cast.café/Missing.wav'];
+        for (const relative of [...matched, ...rejected]) {
+            const file = path.join(directory, relative);
+            await mkdir(path.dirname(file), { recursive: true });
+            await writeFile(file, 'voice bytes');
+        }
+        const source = new URL('../../../../player/scripts/content-compiler.mjs', import.meta.url).href;
+        const cli = await import(source) as { compileGameContent: (path: string, options: { cachePolicy: 'hashed' | 'none' }) => unknown };
+        for (const cachePolicy of ['hashed', 'none'] as const) {
+            const browser = await prepareWebGameArtifacts(directory, { base: '/hosted/story/', cachePolicy });
+            const desktop = await prepareWebGameArtifacts(directory, { cachePolicy }, { nativeProjectFiles: true });
+            const compiled = JSON.parse(decode(browser.files['zerith.content.json'])) as CompiledContentManifest;
+            expect(compiled).toEqual(cli.compileGameContent(directory, { cachePolicy }));
+            expect(decode(desktop.files['zerith.content.json'])).toBe(decode(browser.files['zerith.content.json']));
+            expect(compiled.voiceMatching).toEqual({ ...voiceMatching, paths: matched });
+            expect(compiled.assets.all.audio).toEqual(matched);
+            expect(compiled.assets.global.audio).toEqual([]);
+            if (cachePolicy === 'hashed') {
+                for (const file of matched) expect(compiled.cache?.entries[file]).toMatchObject({ kind: 'asset', size: 11 });
+                for (const file of rejected) expect(compiled.cache?.entries[file]).toBeUndefined();
+            } else expect(compiled).not.toHaveProperty('cache');
+            expect(decode(browser.files['game.json'])).toBe(enabled);
+            expect(decode(browser.files['scenes/opening.zerith'])).toBe(writer);
+            expect(browser.projectFiles).toEqual(expect.arrayContaining([...matched, ...rejected]));
+        }
+        await writeFile(path.join(directory, 'game.json'), manifest);
+        const disabled = await prepareWebGameArtifacts(directory);
+        const compiled = JSON.parse(decode(disabled.files['zerith.content.json'])) as CompiledContentManifest;
+        expect(compiled).not.toHaveProperty('voiceMatching');
+        expect(compiled.assets.all.audio).toEqual([]);
+        expect(compiled).toEqual(cli.compileGameContent(directory, { cachePolicy: 'hashed' }));
+    });
+
+    it('compiles and hashes the buffered browser export when project files change during preparation', async () => {
+        const { directory, manifest, writer } = await mixedSourceFixture();
+        const voiceMatching = { directory: 'assets/voices', extension: 'wav' };
+        const voice = 'assets/voices/scene.opening/opening.hello.wav';
+        const scene = 'scenes/opening.zerith';
+        await writeFile(path.join(directory, 'game.json'), `\uFEFF${JSON.stringify({ ...(JSON.parse(manifest) as GameManifest), voiceMatching })}`);
+        await mkdir(path.dirname(path.join(directory, voice)), { recursive: true });
+        await writeFile(path.join(directory, voice), 'copied clip');
+        native.afterBinaryRead = async file => {
+            if (file.endsWith(scene)) await writeFile(file, 'scene changed\n: "Different" [lineId="changed"]');
+            if (file.endsWith(voice)) await writeFile(file, 'changed clip');
+        };
+
+        const browser = await prepareWebGameArtifacts(directory);
+        const compiled = JSON.parse(decode(browser.files['zerith.content.json'])) as CompiledContentManifest;
+        expect(decode(browser.files[scene])).toBe(writer);
+        expect(decode(browser.files[voice])).toBe('copied clip');
+        expect(compiled.voiceMatching).toEqual({ ...voiceMatching, paths: [voice] });
+        expect(compiled.cache?.entries[scene]?.hash).toBe(hashBytes(browser.files[scene]));
+        expect(compiled.cache?.entries[voice]?.hash).toBe(hashBytes(browser.files[voice]));
+        expect(await readFile(path.join(directory, voice), 'utf8')).toBe('changed clip');
+        expect(await readFile(path.join(directory, scene), 'utf8')).toContain('Different');
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a literal backslash before export path normalization', async () => {
+        const { directory } = await mixedSourceFixture();
+        await writeFile(path.join(directory, 'assets', String.raw`voice\scene.opening\opening.hello.wav`), 'literal path');
+        await expect(prepareWebGameArtifacts(directory)).rejects.toThrow('name containing a backslash');
+        await expect(prepareWebGameArtifacts(directory, {}, { nativeProjectFiles: true })).rejects.toThrow('name containing a backslash');
+    });
+
+    it.each([false, true])('rejects invalid writer scenes with source locations before exporting (native references: %s)', async nativeProjectFiles => {
+        const { directory } = await mixedSourceFixture();
+        await writeFile(path.join(directory, 'scenes/opening.zerith'), 'scene opening\r\nunsupported text');
+        native.invoke.mockClear();
+        await expect(prepareWebGameArtifacts(directory, {}, { nativeProjectFiles })).rejects.toThrow('scenes/opening.zerith:2:1:');
+        expect(native.invoke).not.toHaveBeenCalled();
+        expect(await readdir(path.join(directory, 'scenes'))).toEqual(['ending.json', 'legacy.json', 'opening.zerith']);
+    });
+
     for (const fixture of fixtures) {
         it(`writes complete ${fixture} browser folder artifacts without a download`, async () => {
             const game = fixturePath(fixture);
@@ -221,4 +341,24 @@ function fixturePath(name: string): string {
 
 function hashBytes(bytes: Uint8Array): string {
     return createHash('sha256').update(bytes).digest('hex');
+}
+
+async function mixedSourceFixture(): Promise<{ directory: string; manifest: string; writer: string }> {
+    const directory = await mkdtemp(path.join(tmpdir(), 'zerith-mixed-source-export-'));
+    temporaryDirectories.push(directory);
+    await mkdir(path.join(directory, 'scenes'));
+    await mkdir(path.join(directory, 'assets'));
+    const manifest = JSON.stringify({
+        macros: 'macros.json', scenes: { ending: 'scenes/ending.json', legacy: 'scenes/legacy.json', opening: 'scenes/opening.zerith' },
+        schemaVersion: 2, startScene: 'opening', title: 'Mixed source fixture',
+    });
+    const writer = '# Preserve this direction.\r\nscene opening\r\nnamespace scene.opening\r\ncall entrance\r\naria: "Hello 🐈" [lineId="opening.hello"]\r\njump ending\r\n';
+    await writeFile(path.join(directory, 'game.json'), manifest);
+    await writeFile(path.join(directory, 'scenes/opening.zerith'), writer);
+    await writeFile(path.join(directory, 'scenes/ending.json'), JSON.stringify({ commands: [], custom: { keep: true }, localeNamespace: 'scene.ending', schemaVersion: 2 }));
+    await writeFile(path.join(directory, 'scenes/legacy.json'), JSON.stringify([{ extension: true, speaker: 7, text: 'Legacy JSON remains lenient', type: 'dialogue' }]));
+    await writeFile(path.join(directory, 'macros.json'), JSON.stringify({ entrance: [{ assetUrl: 'assets/bg.webp', type: 'background' }, { assetUrl: 'assets/chime.ogg', type: 'sfx' }] }));
+    await writeFile(path.join(directory, 'assets/bg.webp'), new Uint8Array([1, 2]));
+    await writeFile(path.join(directory, 'assets/chime.ogg'), new Uint8Array([3, 4]));
+    return { directory, manifest, writer };
 }

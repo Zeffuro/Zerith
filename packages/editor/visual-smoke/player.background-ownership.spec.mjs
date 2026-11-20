@@ -29,26 +29,22 @@ async function setup(page) {
 }
 
 async function startPending(page, outcome) {
-    await page.evaluate(async outcome => {
-        const engine = window.backgroundEngine;
-        const handler = engine.flow.getHandler('background');
-        const load = engine.assets.load.bind(engine.assets);
-        let ready;
-        const entered = new Promise(resolve => { ready = resolve; });
-        const gate = new Promise(resolve => { window.releaseBackground = resolve; });
-        engine.assets.load = async url => {
-            const texture = await load(url);
-            if (url === '/ownership-A.svg') {
-                ready();
-                await gate;
-                if (outcome === 'failure') throw new Error('stale background failure');
-            }
-            return texture;
-        };
+    let release, entered;
+    const gate = new Promise(resolve => { release = resolve; });
+    const requested = new Promise(resolve => { entered = resolve; });
+    await page.exposeFunction('releaseBackground', () => { release(); });
+    await page.route('**/ownership-A.svg', async route => {
+        entered();
+        await gate;
+        if (outcome === 'failure') await route.fulfill({ status: 500, body: 'stale background failure' });
+        else await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#ff0000"/></svg>' });
+    });
+    await page.evaluate(() => {
+        const handler = window.backgroundEngine.flow.getHandler('background');
         window.oldBackground = handler.execute({ type: 'background', assetUrl: '/ownership-A.svg' })
             .then(() => ({ completed: true }), error => ({ error: String(error) }));
-        await entered;
-    }, outcome);
+    });
+    await requested;
 }
 
 async function backgroundState(page) {
@@ -103,7 +99,7 @@ for (const operation of ['reset', 'load-background', 'load-empty', 'new-game', '
             }
             const visible = !['destroy', 'load-empty'].includes(operation);
             await expect.poll(async () => (await backgroundState(page)).children).toBe(visible ? 1 : 0);
-            expect(await page.evaluate(async () => { window.releaseBackground(); return await window.oldBackground; })).toEqual({ completed: true });
+            expect(await page.evaluate(async () => { await window.releaseBackground(); return await window.oldBackground; })).toEqual({ completed: true });
             const state = await backgroundState(page);
             expect(state.children).toBe(visible ? 1 : 0);
             expect(state.background).toBe(visible ? '/ownership-B.svg' : null);

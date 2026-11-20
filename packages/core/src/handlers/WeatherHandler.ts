@@ -1,8 +1,18 @@
 import { Container, Graphics } from 'pixi.js';
 
-import type { BuiltInDisplayLayerName, IDisplayManager, IEventBus, IStateManager } from '../interfaces/managers';
+import type { IDisplayManager, IEventBus, IStateManager } from '../interfaces/managers';
 import type { SaveState } from '../managers/SaveManager';
-import type { BaseCommand, CommandHandler } from '../types';
+import type { ReducedMotionPreference } from '../runtime/reducedMotion';
+import type { BaseCommand, CommandHandler, SystemState } from '../types';
+import type { WeatherEffectLayer, WeatherEffectState, WeatherParticleKind, WeatherPreset } from './weather/weatherPresets';
+
+import { captureRestoreFields } from '../runtime/jointRestoreGuards';
+import { registerPresentationRestorer, skipRestoredPresentationNotification } from '../runtime/presentationRestore';
+import { registerPresentationRestoreOwner } from '../runtime/presentationRestoreOwnership';
+import { WEATHER_PRESET_DEFAULTS } from './weather/weatherPresets';
+
+export { WEATHER_PRESET_DEFAULTS } from './weather/weatherPresets';
+export type { WeatherEffectLayer, WeatherEffectState, WeatherParticleKind, WeatherPreset, WeatherPresetConfig } from './weather/weatherPresets';
 
 export interface WeatherCommand extends BaseCommand {
     action?: 'clear' | 'start' | 'stop';
@@ -20,52 +30,10 @@ export interface WeatherCommand extends BaseCommand {
     type: 'weather';
     wind?: number;
 }
-export type WeatherEffectLayer = ({} & string) | Exclude<BuiltInDisplayLayerName, 'ui'>;
-
-export interface WeatherEffectState {
-    alpha?: number;
-    angle?: number;
-    color?: number;
-    density?: number;
-    id: string;
-    layer?: WeatherEffectLayer;
-    preset: WeatherPreset;
-    size?: number;
-    speed?: number;
-    wind?: number;
-}
-
-export type WeatherParticleKind = 'ash' | 'embers' | 'rain' | 'snow';
-
-export type WeatherPreset =
-    | 'ash'
-    | 'ashfall'
-    | 'blizzard'
-    | 'drizzle'
-    | 'embers'
-    | 'heavy_rain'
-    | 'rain'
-    | 'snow'
-    | 'snowfall'
-    | 'storm';
-
-export interface WeatherPresetConfig {
-    alpha: number;
-    angle: number;
-    color: number;
-    defaultId: string;
-    density: number;
-    label: string;
-    layer: WeatherEffectLayer;
-    particle: WeatherParticleKind;
-    size: number;
-    speed: number;
-    wind: number;
-}
-
 interface ActiveWeatherEffect {
     config: ResolvedWeatherConfig;
     container: Container;
+    epoch: number;
     fade?: {
         duration: number;
         elapsed: number;
@@ -98,162 +66,50 @@ interface ResolvedWeatherConfig extends WeatherEffectState {
     wind: number;
 }
 
-export const WEATHER_PRESET_DEFAULTS: Record<WeatherPreset, WeatherPresetConfig> = {
-    ash: {
-        alpha: 0.65,
-        angle: -8,
-        color: 0x9C_A3_AF,
-        defaultId: 'ash',
-        density: 100,
-        label: 'Ashfall',
-        layer: 'foregroundEffects',
-        particle: 'ash',
-        size: 2.4,
-        speed: 50,
-        wind: 18,
-    },
-    ashfall: {
-        alpha: 0.65,
-        angle: -8,
-        color: 0x9C_A3_AF,
-        defaultId: 'ash',
-        density: 100,
-        label: 'Ashfall',
-        layer: 'foregroundEffects',
-        particle: 'ash',
-        size: 2.4,
-        speed: 50,
-        wind: 18,
-    },
-    blizzard: {
-        alpha: 0.95,
-        angle: -12,
-        color: 0xFF_FF_FF,
-        defaultId: 'snow',
-        density: 260,
-        label: 'Blizzard',
-        layer: 'foregroundEffects',
-        particle: 'snow',
-        size: 2.5,
-        speed: 220,
-        wind: 160,
-    },
-    drizzle: {
-        alpha: 0.3,
-        angle: 6,
-        color: 0xC8_DD_FF,
-        defaultId: 'rain',
-        density: 70,
-        label: 'Drizzle',
-        layer: 'foregroundEffects',
-        particle: 'rain',
-        size: 0.8,
-        speed: 550,
-        wind: 0,
-    },
-    embers: {
-        alpha: 0.9,
-        angle: 0,
-        color: 0xFF_B0_20,
-        defaultId: 'embers',
-        density: 65,
-        label: 'Embers',
-        layer: 'foregroundEffects',
-        particle: 'embers',
-        size: 2.6,
-        speed: 70,
-        wind: 10,
-    },
-    heavy_rain: {
-        alpha: 0.55,
-        angle: 12,
-        color: 0xBF_D8_FF,
-        defaultId: 'rain',
-        density: 260,
-        label: 'Heavy Rain',
-        layer: 'foregroundEffects',
-        particle: 'rain',
-        size: 1.1,
-        speed: 1000,
-        wind: 45,
-    },
-    rain: {
-        alpha: 0.45,
-        angle: 10,
-        color: 0xBF_D8_FF,
-        defaultId: 'rain',
-        density: 140,
-        label: 'Rain',
-        layer: 'foregroundEffects',
-        particle: 'rain',
-        size: 1,
-        speed: 850,
-        wind: 0,
-    },
-    snow: {
-        alpha: 0.95,
-        angle: 0,
-        color: 0xFF_FF_FF,
-        defaultId: 'snow',
-        density: 120,
-        label: 'Snowfall',
-        layer: 'foregroundEffects',
-        particle: 'snow',
-        size: 3,
-        speed: 95,
-        wind: 25,
-    },
-    snowfall: {
-        alpha: 0.95,
-        angle: 0,
-        color: 0xFF_FF_FF,
-        defaultId: 'snow',
-        density: 120,
-        label: 'Snowfall',
-        layer: 'foregroundEffects',
-        particle: 'snow',
-        size: 3,
-        speed: 95,
-        wind: 25,
-    },
-    storm: {
-        alpha: 0.65,
-        angle: 15,
-        color: 0xA8_C7_FF,
-        defaultId: 'rain',
-        density: 340,
-        label: 'Storm',
-        layer: 'foregroundEffects',
-        particle: 'rain',
-        size: 1.3,
-        speed: 1200,
-        wind: 120,
-    },
-};
-
 const MAX_PARTICLES = 600;
 
 export class WeatherHandler implements CommandHandler<WeatherCommand> {
     public autoNext = true;
     public type = 'weather' as const;
+    #epoch = 0;
+    #revision = 0;
     private readonly display: IDisplayManager;
     private readonly effects = new Map<string, ActiveWeatherEffect>();
     private readonly events: IEventBus;
+    private readonly motion?: ReducedMotionPreference;
     private readonly state: IStateManager;
+    private readonly unsubscribeMotion?: () => void;
 
-    constructor(display: IDisplayManager, state: IStateManager, events: IEventBus) {
+    constructor(display: IDisplayManager, state: IStateManager, events: IEventBus, motion?: ReducedMotionPreference) {
         this.display = display;
         this.state = state;
         this.events = events;
+        this.motion = motion;
         this.events.on('state:loaded', this.handleStateLoaded);
+        this.unsubscribeMotion = motion?.subscribe(() => this.updateMotion());
+        if (new.target === WeatherHandler) {
+            const dependencies = captureRestoreFields(this, ['display', 'effects', 'events', 'motion', 'state']);
+            registerPresentationRestorer(this, { current: dependencies, restore: (system, owns) => {
+                const current = () => dependencies() && owns();
+                if (!current()) throw new Error('Weather restore dependencies changed.');
+                restoreWeatherSystem.call(this, system, current);
+            } });
+        }
+        if (new.target === WeatherHandler) registerPresentationRestoreOwner(this, { capture: () => {
+            const epoch = this.#epoch, revision = this.#revision;
+            const fields = captureRestoreFields(this, ['display', 'effects', 'events', 'execute', 'state']);
+            return { current: () => fields() && this.#epoch === epoch && this.#revision === revision, retire: () => { this.#epoch++; } };
+        } });
     }
 
     public destroy(): void {
+        this.unsubscribeMotion?.();
         this.events.off('state:loaded', this.handleStateLoaded);
         this.reset();
     }
 
     execute = (command: WeatherCommand) => {
+        this.#revision++;
         switch (command.action ?? 'start') {
             case 'clear': {
                 this.clear(command.fadeOut);
@@ -272,9 +128,25 @@ export class WeatherHandler implements CommandHandler<WeatherCommand> {
         }
     };
 
+    public hasPendingFiniteEffects(): boolean {
+        return [...this.effects.values()].some(effect => effect.fade !== undefined);
+    }
+
     public reset(): void {
+        this.#epoch++;
+        this.#revision++;
         for (const id of this.effects.keys()) {
             this.destroyEffect(id);
+        }
+    }
+
+    public restoreSystem(system: SystemState, owns: () => boolean = () => true): void {
+        if (!owns()) return;
+        resetWeather.call(this);
+        if (!owns()) return;
+        for (const effect of Object.values(system.weather)) {
+            if (!owns()) return;
+            startWeather.call(this, { ...effect, action: 'start', fadeIn: 0, type: 'weather' }, owns);
         }
     }
 
@@ -364,16 +236,7 @@ export class WeatherHandler implements CommandHandler<WeatherCommand> {
     }
 
     private readonly handleStateLoaded = (saveData: SaveState): void => {
-        this.reset();
-
-        for (const effect of Object.values(saveData.system.weather)) {
-            this.start({
-                ...effect,
-                action: 'start',
-                fadeIn: 0,
-                type: 'weather',
-            });
-        }
+        if (!skipRestoredPresentationNotification(this, saveData)) restoreWeatherSystem.call(this, saveData.system);
     };
 
     private redrawEffect(config: ResolvedWeatherConfig): ActiveWeatherEffect {
@@ -391,6 +254,7 @@ export class WeatherHandler implements CommandHandler<WeatherCommand> {
         return {
             config,
             container,
+            epoch: this.#epoch,
             lastTime: undefined,
             particles,
         };
@@ -428,11 +292,15 @@ export class WeatherHandler implements CommandHandler<WeatherCommand> {
 
     private scheduleNextFrame(id: string): void {
         const effect = this.effects.get(id);
-        if (!effect) return;
+        if (!effect || effect.epoch !== this.#epoch || effect.frameRequest !== undefined || this.motion?.enabled) return;
 
-        effect.frameRequest = scheduleFrame((time) => {
+        const epoch = this.#epoch;
+        const request = scheduleFrame((time) => {
+            if (epoch !== this.#epoch || this.effects.get(id) !== effect || effect.frameRequest !== request) return;
+            effect.frameRequest = undefined;
             this.tickEffect(id, time);
         });
+        effect.frameRequest = request;
     }
 
     private serializeConfig(config: ResolvedWeatherConfig): WeatherEffectState {
@@ -450,14 +318,17 @@ export class WeatherHandler implements CommandHandler<WeatherCommand> {
         };
     }
 
-    private start(command: WeatherCommand): void {
+    private start(command: WeatherCommand, owns: () => boolean = () => true): void {
+        if (!owns()) return;
         const config = this.resolveConfig(command);
         this.destroyEffect(config.id);
+        if (!owns()) return;
 
         const effect = this.redrawEffect(config);
+        if (!owns()) { effect.container.removeFromParent(); effect.container.destroy({ children: true }); return; }
         const fadeIn = sanitizeNumber(command.fadeIn, 0, 0, 60_000);
 
-        if (fadeIn > 0) {
+        if (fadeIn > 0 && !this.motion?.enabled) {
             effect.container.alpha = 0;
             effect.fade = {
                 duration: fadeIn,
@@ -488,7 +359,7 @@ export class WeatherHandler implements CommandHandler<WeatherCommand> {
         if (!effect) return;
 
         const duration = sanitizeNumber(fadeOut, 0, 0, 60_000);
-        if (duration <= 0) {
+        if (duration <= 0 || this.motion?.enabled) {
             this.destroyEffect(id);
             return;
         }
@@ -536,6 +407,27 @@ export class WeatherHandler implements CommandHandler<WeatherCommand> {
         }
     }
 
+    private updateMotion(): void {
+        for (const [id, effect] of this.effects) {
+            if (effect.epoch !== this.#epoch) continue;
+            if (!this.motion?.enabled) {
+                this.scheduleNextFrame(id);
+                continue;
+            }
+
+            if (effect.fade?.removeOnComplete) {
+                this.destroyEffect(id);
+                continue;
+            }
+
+            if (effect.frameRequest !== undefined) cancelFrame(effect.frameRequest);
+            effect.frameRequest = undefined;
+            effect.lastTime = undefined;
+            effect.fade = undefined;
+            effect.container.alpha = 1;
+        }
+    }
+
     private updateParticles(effect: ActiveWeatherEffect, deltaSeconds: number): void {
         const config = effect.config;
         const angle = toRadians(config.angle);
@@ -571,6 +463,10 @@ export class WeatherHandler implements CommandHandler<WeatherCommand> {
         }
     }
 }
+
+const resetWeather = Reflect.get(WeatherHandler.prototype, 'reset');
+const restoreWeatherSystem = Reflect.get(WeatherHandler.prototype, 'restoreSystem');
+const startWeather = Reflect.get(WeatherHandler.prototype, 'start') as (this: WeatherHandler, command: WeatherCommand, owns?: () => boolean) => void;
 
 function cancelFrame(id: unknown): void {
     if (typeof id === 'number' && typeof globalThis.cancelAnimationFrame === 'function') {

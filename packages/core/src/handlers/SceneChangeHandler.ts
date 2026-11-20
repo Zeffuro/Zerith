@@ -1,7 +1,11 @@
 import type { IFlowManager } from '../interfaces/managers';
-import type { BaseCommand, CommandHandler } from '../types';
+import type { BaseCommand, CommandHandler, ExecutionContext } from '../types';
+
+import { runGeneratedCommand } from '../runtime/commandProvenance';
+import { presentationExecutionSignal } from '../runtime/presentationExecution';
 
 export interface SceneChangeCommand extends BaseCommand {
+    altText?: string;
     assetUrl: string;
     duration?: number;
     type: 'scene_change';
@@ -16,24 +20,26 @@ export class SceneChangeHandler implements CommandHandler<SceneChangeCommand> {
         this.flow = flow;
     }
 
-    execute = async (command: SceneChangeCommand) => {
+    execute = async (command: SceneChangeCommand, context?: ExecutionContext) => {
         const fadeTime = (command.duration || 1000) / 2;
+        const signal = presentationExecutionSignal(context);
 
-        await this.flow.runCommand({
+        await runGeneratedCommand(this.flow, {
             action: 'fade_out',
             duration: fadeTime,
             type: 'transition'
-        });
+        }, context, 'scene-change-fade-out', signal);
 
-        await this.flow.runCommand({
+        await runGeneratedCommand(this.flow, {
+            ...(command.altText === undefined ? {} : { altText: command.altText }),
             assetUrl: command.assetUrl,
             type: 'background'
-        });
+        }, context, 'scene-change-background', signal);
 
-        await this.flow.runCommand({
+        await runGeneratedCommand(this.flow, {
             action: 'fade_in',
             duration: fadeTime,
             type: 'transition'
-        });
+        }, context, 'scene-change-fade-in', signal);
     };
 }

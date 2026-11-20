@@ -8,9 +8,37 @@ import {
     collectItemAssetDependencies,
     compileContentManifest,
     extractScriptAssetDependencies,
+    resolveCompiledVoiceMatching,
 } from '../utils/ContentCompiler';
 
 describe('content compiler', () => {
+    it('admits only known, reusable convention inputs and rejects stale or altered admission', () => {
+        const clip = 'voices/story.intro/shared.wav';
+        const duplicate = 'voices/story.intro/duplicate.wav';
+        const explicit = 'voices/story.intro/other.wav';
+        const input = {
+            manifest: { voiceMatching: { directory: 'voices', extension: 'wav' } },
+            projectFiles: [clip, duplicate, 'voices/story.intro/Missing.wav'],
+            scenes: { intro: { commands: [
+                ...[' shared ', 'duplicate', 'duplicate', 'missing'].map(lineId => ({ lineId, text: 'Line', type: 'dialogue' })),
+                { lineId: 'explicit', text: 'Line', type: 'dialogue', voice: explicit },
+            ], localeNamespace: 'story.intro' } },
+        };
+        const compiled = compileContentManifest(input);
+        expect(compiled.voiceMatching).toEqual({ ...input.manifest.voiceMatching, paths: [clip] });
+        expect(compiled.assets.all.audio).toEqual([explicit, clip]);
+        expect(compiled.assets.byScene.intro.audio).toEqual([explicit]);
+        expect(collectCompiledContentCacheSources(input.manifest, compiled)).toContainEqual({ kind: 'asset', path: clip });
+        expect(resolveCompiledVoiceMatching(input, compiled)?.status).toBe('ready');
+        const stale = { ...input, scenes: { intro: { ...input.scenes.intro, localeNamespace: 'story.changed' } } };
+        expect(resolveCompiledVoiceMatching(stale, compiled)).toBeUndefined();
+        const tampered = { ...compiled, voiceMatching: { ...compiled.voiceMatching, paths: [clip, explicit] } };
+        expect(resolveCompiledVoiceMatching(input, tampered)).toBeUndefined();
+        const absentInventory = compileContentManifest({ ...input, projectFiles: undefined });
+        expect(absentInventory.voiceMatching).toBeUndefined();
+        expect(resolveCompiledVoiceMatching(input, absentInventory)).toBeUndefined();
+    });
+
     it('collects scene dependencies from nested commands and called macros', () => {
         const macros: Record<string, Script> = {
             setStage: [

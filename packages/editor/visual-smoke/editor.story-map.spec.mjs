@@ -9,7 +9,7 @@ async function openMap(page, root) {
     await openFixture(page, root);
     await dock(page, 'story_map');
     await expect(page.getByRole('region', { name: 'Story map', exact: true })).toBeVisible();
-    await page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Story Map' }).getByTitle('Maximize tab set').click();
+    await page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Story Map' }).getByRole('button', { name: 'Maximize tabset', exact: true }).click();
 }
 
 async function mapFixture() {
@@ -54,7 +54,7 @@ test('opens the choice command and filters missing and unreachable chapters', as
     await expect(page.getByRole('button', { name: 'scene unused_chapter, unreachable', exact: true })).toBeVisible();
     await page.getByLabel('Story map filter').selectOption('all');
     await page.getByRole('button', { name: 'Reset view', exact: true }).click();
-    await page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Story Map' }).getByTitle('Maximize tab set').click();
+    await page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Story Map' }).getByRole('button', { name: 'Maximize tabset', exact: true }).click();
     await page.screenshot({ path: path.join(info.outputDir, 'story-map.png') });
 });
 
@@ -65,6 +65,28 @@ test('remembers pan, zoom and node layout after reopening without changing proje
     await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
     const node = page.locator('[data-node-id="scene:intro"]');
     const rect = await node.boundingBox();
+    const beforeDrag = await page.evaluate(() => localStorage.getItem('zerith-story-map-view-v1'));
+    const origin = await node.getAttribute('transform');
+    await node.focus();
+    await page.mouse.move(rect.x + 40, rect.y + 35);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + 80, rect.y + 65, { steps: 4 });
+    await expect(node).not.toHaveAttribute('transform', origin);
+    expect(await page.evaluate(() => localStorage.getItem('zerith-story-map-view-v1'))).toBe(beforeDrag);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(node).toHaveAttribute('transform', origin);
+    expect(await page.evaluate(() => localStorage.getItem('zerith-story-map-view-v1'))).toBe(beforeDrag);
+    await page.mouse.move(rect.x + 40, rect.y + 35);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + 80, rect.y + 65, { steps: 4 });
+    await expect(node).not.toHaveAttribute('transform', origin);
+    await page.getByLabel('Story map filter').selectOption('unreachable');
+    await expect(node).toHaveCount(0);
+    await page.getByLabel('Story map filter').selectOption('all');
+    await page.mouse.up();
+    await expect(node).toHaveAttribute('transform', origin);
+    expect(await page.evaluate(() => localStorage.getItem('zerith-story-map-view-v1'))).toBe(beforeDrag);
     await page.mouse.move(rect.x + 40, rect.y + 35);
     await page.mouse.down();
     await page.mouse.move(rect.x + 80, rect.y + 65, { steps: 4 });
@@ -123,8 +145,17 @@ test('keeps a large story navigable while rendering only nearby nodes', async ({
     await openMap(page, root);
     await expect(page.getByText(/1500 of 1500 nodes/)).toBeVisible();
     expect(await page.locator('[data-node-id]').count()).toBeLessThan(100);
+    await page.locator('[data-node-id="scene:chapter_0"]').press('f');
+    await expect(page.getByLabel('Story map zoom')).toHaveText(/^0\.\d+%$/u);
+    await expect(page.getByLabel('Story map canvas')).toBeFocused();
+    expect(await page.locator('[data-node-id]').count()).toBeLessThan(100);
+    expect(await page.locator('[data-edge-id]').count()).toBeLessThan(100);
+    await page.keyboard.press('Home');
+    await expect(page.locator('[data-node-id="scene:chapter_0"]')).toBeFocused();
     await page.getByLabel('Go to story node').selectOption('scene:chapter_1499');
     await expect(page.getByRole('button', { name: 'scene chapter_1499', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'scene chapter_1499', exact: true })).toBeInViewport();
     await page.getByLabel('Find story node').fill('chapter_1499');
     await expect(page.getByText(/1 of 1500 nodes/)).toBeVisible();
     await page.getByRole('button', { name: 'Open source', exact: true }).click();
@@ -134,4 +165,59 @@ test('keeps a large story navigable while rendering only nearby nodes', async ({
         const tab = state.tabs.find(tab => tab.id === state.activeTabId);
         return { path: tab?.path, selection: tab?.jsonSelectionPath };
     })).toEqual({ path: `${root}/game.json`, selection: ['scenes', 'chapter_1499'] });
+});
+
+test('fits the graph, navigates from its overview and inspects distinct routes to the same scene', async ({ page }, info) => {
+    const files = await mapFixture();
+    replaceJson(files, 'scenes/intro.json', scene => {
+        scene.commands[1].options.push({ label: 'Also read chapter one', commands: [{ type: 'jump', to: 'chapter_one' }] });
+        return scene;
+    });
+    const root = await mountFixture(page, files);
+    await openMap(page, root);
+    const canvas = page.getByLabel('Story map canvas');
+    const zoom = page.getByLabel('Story map zoom');
+    await canvas.focus();
+    await page.keyboard.press('=');
+    const beforeFit = await zoom.textContent();
+    await page.keyboard.press('f');
+    await expect(zoom).not.toHaveText(beforeFit);
+    const fitted = await zoom.textContent();
+    await page.keyboard.press('=');
+    await expect(zoom).not.toHaveText(fitted);
+    const overview = page.getByRole('button', { name: 'Center Story Map from overview', exact: true });
+    const viewport = overview.locator('rect');
+    const left = await viewport.getAttribute('x');
+    await overview.click({ position: { x: 12, y: 28 } });
+    await expect(viewport).not.toHaveAttribute('x', left);
+    await page.getByLabel('Go to story node').selectOption({ label: 'choice: Choose a chapter' });
+    const routes = canvas.locator('g[data-edge-id]');
+    const near = routes.filter({ has: page.locator('title').filter({ hasText: /^Read chapter one$/u }) });
+    const alternate = routes.filter({ has: page.locator('title').filter({ hasText: /^Also read chapter one$/u }) });
+    await expect(near).toHaveCount(1);
+    await expect(alternate).toHaveCount(1);
+    expect(await near.locator('path').first().getAttribute('d')).not.toBe(await alternate.locator('path').first().getAttribute('d'));
+    const highlight = page.getByRole('button', { name: 'Highlight route Also read chapter one', exact: true });
+    await highlight.press('Enter');
+    await expect(highlight).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByLabel('Highlighted route', { exact: true })).toHaveText('Also read chapter one');
+    await page.screenshot({ path: info.outputPath('story-map-route.png') });
+    const point = await near.locator('path').first().evaluate(path => {
+        const position = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+        return { x: position.x, y: position.y };
+    });
+    await page.mouse.click(point.x, point.y);
+    await expect(page.getByRole('button', { name: 'Highlight route Read chapter one', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await highlight.locator('..').getByRole('button', { name: 'Open command', exact: true }).click();
+    await expect.poll(() => page.evaluate(async () => {
+        const { useScriptStore } = await import('/src/store/storeBootstrap.ts');
+        return useScriptStore.getState().selectedNodePath;
+    })).toEqual([1, 'options', 2, 'commands', 0]);
+    await dock(page, 'story_map');
+    await page.getByLabel('Go to story node').selectOption({ label: 'choice: Choose a chapter' });
+    await page.getByRole('button', { name: 'choice Choose a chapter', exact: true }).dblclick();
+    await expect.poll(() => page.evaluate(async () => {
+        const { useScriptStore } = await import('/src/store/storeBootstrap.ts');
+        return useScriptStore.getState().selectedNodePath;
+    })).toEqual([1]);
 });

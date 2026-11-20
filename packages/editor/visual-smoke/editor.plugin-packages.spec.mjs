@@ -1,4 +1,6 @@
 import { expect, test as baseTest } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+
 import { persistentContextFixture } from './testProfiles.mjs';
 
 const test = baseTest.extend({
@@ -124,4 +126,113 @@ test('releases module URLs after syntax and package-relative import failures', a
     expect(result.created).toHaveLength(3);
     expect(result.revoked).toEqual(result.created);
     expect(result.relativeRan).toBe(false);
+});
+
+const shippedPackages = [
+    { folder: 'editor-command', id: 'example.editor-marker', name: 'Editor Marker Starter', commands: [
+        { label: 'Set Story Marker', summary: 'Arrival', data: { type: 'example.set-marker', value: 'Arrival' } },
+    ] },
+    { folder: 'hearing/editor', id: 'example.hearing-editor', name: 'Hall Key Hearing', commands: [
+        { label: 'Observe Evidence', summary: 'key-log', data: { type: 'example.hearing.observe', evidenceId: 'key-log' } },
+        { label: 'Record Statement', summary: 'key-return', data: { type: 'example.hearing.record-statement', statementId: 'key-return' } },
+        { label: 'Check Challenge', summary: 'key-log against key-return', data: { type: 'example.hearing.check-challenge', evidenceId: 'key-log', statementId: 'key-return' } },
+    ] },
+];
+
+for (const { folder, id, name, commands } of shippedPackages) test(`${name} installs, saves its commands, and deactivates`, async ({ page }) => {
+    const starter = new URL(`../../../examples/plugins/${folder}/`, import.meta.url);
+    const files = Object.fromEntries(await Promise.all(['plugin.json', 'index.mjs'].map(async name => [name, await readFile(new URL(name, starter), 'utf8')])));
+    const root = await page.evaluate(async files => {
+        const { browserFsAdapter: fs } = await import('/src/services/fs/browserFsAdapter.ts');
+        const handle = await (await navigator.storage.getDirectory()).getDirectoryHandle(`sdk-${crypto.randomUUID()}`, { create: true });
+        const root = fs.mountDirectory(handle);
+        const source = `${root}/source`;
+        await fs.mkdir(source, true);
+        const installed = await handle.getDirectoryHandle('installed', { create: true });
+        for (const [name, text] of Object.entries(files)) await fs.writeTextFile(`${source}/${name}`, text);
+        globalThis.showDirectoryPicker = async () => installed;
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+            async writeText(text) { globalThis.sdkSourceRecordText = text; },
+        } });
+        return root;
+    }, files);
+    const openPlugins = async () => {
+        await page.evaluate(async () => (await import('/src/store/useEditorStore.ts')).useEditorStore.getState().openSettingsModal());
+        const settings = page.getByRole('dialog', { name: 'Settings' });
+        await settings.getByRole('button', { name: 'Plugins', exact: true }).click();
+        return settings;
+    };
+    const settings = await openPlugins();
+    async function inspectFile(path) {
+        await page.evaluate(async path => {
+            const { browserFsAdapter: fs } = await import('/src/services/fs/browserFsAdapter.ts');
+            const pick = fs.pickBinaryFiles;
+            fs.pickBinaryFiles = async () => {
+                fs.pickBinaryFiles = pick;
+                return [{ path, name: path.split('/').at(-1), bytes: await fs.readBinaryFile(path) }];
+            };
+        }, path);
+        await settings.getByRole('button', { name: 'Inspect Manifest...', exact: true }).click();
+    }
+    await inspectFile(`${root}/source/plugin.json`);
+    await expect(settings.getByText('Ready to Install', { exact: true })).toBeVisible();
+    await settings.getByRole('button', { name: 'Copy Source Record', exact: true }).click();
+    await expect(settings.getByText('Source record copied.', { exact: true })).toBeVisible();
+    await page.evaluate(async root => {
+        const { browserFsAdapter: fs } = await import('/src/services/fs/browserFsAdapter.ts');
+        await fs.writeTextFile(`${root}/starter-source.json`, globalThis.sdkSourceRecordText);
+    }, root);
+    await inspectFile(`${root}/starter-source.json`);
+    await expect(settings.getByText('Source Record Ready', { exact: true })).toBeVisible();
+    await settings.getByRole('button', { name: 'Copy Package...', exact: true }).click();
+    await expect(settings.getByRole('status').filter({ hasText: 'Copied package to' })).toContainText('(2 files)');
+    const prepared = await page.evaluate(async ({ root, id, types }) => {
+        const { browserFsAdapter: fs } = await import('/src/services/fs/browserFsAdapter.ts');
+        const { getAllPlugins, getRegisteredEditorPlugins } = await import('/src/plugins/commandPlugins.tsx');
+        const record = JSON.parse(await fs.readTextFile(`${root}/installed/${id}/zerith.editorPluginSource.json`));
+        return {
+            entries: record.packageIntegrity.files.map(file => file.path),
+            beforeLoad: getRegisteredEditorPlugins().some(plugin => plugin.manifest.id === id),
+            hasCommand: getAllPlugins().some(command => types.includes(command.type)),
+        };
+    }, { root, id, types: commands.map(command => command.data.type) });
+    expect(prepared).toEqual({ beforeLoad: false, entries: ['index.mjs', 'plugin.json'], hasCommand: false });
+    const row = settings.locator('article').filter({ hasText: name });
+    await settings.getByRole('button', { name: 'Load Folder...', exact: true }).click();
+    await expect(row).toContainText('Active');
+    await page.evaluate(() => globalThis.__ZERITH_EDITOR_VISUAL_SMOKE__.closeSettingsModal());
+    await page.evaluate(() => globalThis.__ZERITH_EDITOR_VISUAL_SMOKE__.openProjectFixture({
+        entryPath: 'scenes/intro.json', rootName: 'sdk-example-project',
+        files: {
+            'game.json': JSON.stringify({ schemaVersion: 2, title: 'Plugin example project', startScene: 'intro', scenes: { intro: '/scenes/intro.json' } }),
+            'scenes/intro.json': JSON.stringify({ schemaVersion: 2, commands: [] }),
+        },
+    }));
+
+    async function findCommand({ label, data }) {
+        await page.getByRole('button', { name: '+ Add Command', exact: true }).click();
+        await page.getByPlaceholder('Search commands...').fill(data.type);
+        return page.getByRole('button', { name: `${label} (${data.type})` });
+    }
+    for (const command of commands) {
+        await (await findCommand(command)).click();
+        await expect(page.getByRole('button', { name: `${command.data.type}${command.summary}`, exact: true })).toBeVisible();
+    }
+    const authored = commands.map(command => command.data);
+    const current = () => page.evaluate(() => globalThis.__ZERITH_EDITOR_VISUAL_SMOKE__.readEditingState().script);
+    await expect.poll(current).toEqual(authored);
+    await page.keyboard.press('Control+s');
+    const saved = () => page.evaluate(async () => JSON.parse(await globalThis.__ZERITH_EDITOR_VISUAL_SMOKE__.readFixtureFile('scenes/intro.json')).commands);
+    await expect.poll(saved).toEqual(authored);
+
+    await openPlugins();
+    await settings.getByRole('button', { name: `Deactivate plugin ${name}`, exact: true }).click();
+    await expect(row).toContainText('Inactive');
+    await page.evaluate(() => globalThis.__ZERITH_EDITOR_VISUAL_SMOKE__.closeSettingsModal());
+    for (const command of commands) {
+        await expect(await findCommand(command)).toHaveCount(0);
+        await page.keyboard.press('Escape');
+    }
+    expect(await current()).toEqual(authored);
+    expect(await saved()).toEqual(authored);
 });

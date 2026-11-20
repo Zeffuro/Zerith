@@ -96,6 +96,7 @@ export function createProjectSessionSlice(
                 manifest: undefined,
                 projectGeneration: get().projectGeneration + 1,
                 projectPath: path,
+                sceneDocuments: {},
                 sceneNamespaces: {},
                 scenePaths: {},
                 scenes: {},

@@ -4,7 +4,6 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Languages, RefreshCw } from 
 import { useEffect, useMemo, useState } from 'react';
 
 import type { ValidationRunState } from '../../hooks/useProjectValidation';
-import type { ScriptPath } from '../../utils/scriptPathUtilities';
 import type {
     ProjectValidationPanelRow,
     ProjectValidationPanelSource,
@@ -13,6 +12,7 @@ import type {
 import { useProjectValidation } from '../../hooks/useProjectValidation';
 import { openLocalizationWorkbenchTab } from '../../services/localizationWorkbench';
 import { openProjectEntry } from '../../services/openProjectEntry';
+import { useProjectStore } from '../../store/storeBootstrap';
 import { useEditorStore } from '../../store/useEditorStore';
 import { editorTheme as t } from '../../theme/editorTheme';
 import { DOCK_PANELS } from '../layout/dock/dockPanelIds';
@@ -20,16 +20,21 @@ import {
     buildProjectValidationPanelRows,
     summarizeProjectValidationPanelReport,
 } from './projectValidationPanelModel';
+import { describeRouteCoverage } from './projectValidationRouteRows';
+
+const rowsPerPage = 100;
 
 export function ProjectValidationPanel() {
     const { errorMessage, projectGeneration, projectPath, report, runState, runValidation } = useProjectValidation();
     const uiScale = useEditorStore((state) => state.uiScale);
 
     const [query, setQuery] = useState('');
+    const [visibleRows, setVisibleRows] = useState(rowsPerPage);
 
     useEffect(() => {
         setQuery('');
     }, [projectGeneration, projectPath]);
+    useEffect(() => { setVisibleRows(rowsPerPage); }, [query, report]);
 
     const rows = useMemo(
         () => report ? buildProjectValidationPanelRows(report) : [],
@@ -110,6 +115,8 @@ export function ProjectValidationPanel() {
                 <div style={errorStyle(uiScale)}>{errorMessage}</div>
             ) : undefined}
 
+            {report && <div style={statusMessageStyle(uiScale)}>{describeRouteCoverage(report)}</div>}
+
             {report ? (
                 <input
                     onChange={(event) => setQuery(event.target.value)}
@@ -130,9 +137,14 @@ export function ProjectValidationPanel() {
                 <div style={{ color: t.text.faint, fontStyle: 'italic' }}>No rows match the filter.</div>
             ) : undefined}
 
-            {filteredRows.map((row) => (
+            {filteredRows.slice(0, visibleRows).map((row) => (
                 <ValidationRow key={row.id} row={row} uiScale={uiScale} />
             ))}
+            {filteredRows.length > visibleRows && <div>
+                <button className="toolbar-btn" onClick={() => setVisibleRows(count => count + rowsPerPage)} style={rowActionButtonStyle(uiScale)} type="button">
+                    Show more results ({filteredRows.length - visibleRows} remaining)
+                </button>
+            </div>}
         </div>
     );
 }
@@ -239,13 +251,16 @@ function inputStyle(uiScale: number): CSSProperties {
 }
 
 async function openSource(source: ProjectValidationPanelSource): Promise<void> {
+    const project = useProjectStore.getState();
     await openProjectEntry(source.filePath, basename(source.filePath), {
         forceView: source.path ? 'timeline' : (source.jsonPath ? 'json' : undefined),
         jsonSelectionPath: source.jsonPath,
     });
+    const current = useProjectStore.getState();
+    if (current.projectGeneration !== project.projectGeneration || current.projectPath !== project.projectPath) return;
 
     if (source.path) {
-        const path = source.path as ScriptPath;
+        const path = source.path;
         const editor = useEditorStore.getState();
         editor.setSelectedNodePaths([path]);
         editor.setSelectionAnchorPath(path);

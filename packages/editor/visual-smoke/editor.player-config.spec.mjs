@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 
-import { mountFixture, openFixture, readFixture, setup, test } from './authoringHelpers.mjs';
+import { mountFixture, openFixture, readFixture, replaceJson, setup, test } from './authoringHelpers.mjs';
 
 async function openConfig(page, root) {
     await page.evaluate(async root => {
@@ -61,6 +61,65 @@ test('player menu defaults and customization save and reopen in the editor', asy
     }, root)).toBeUndefined();
 });
 
+test('player button artwork saves individual project images and resets to defaults', async ({ page }) => {
+    await setup(page);
+    const files = await readFixture('classic-vn-starter');
+    const artwork = { menu: 'assets/ui/menu.svg', settings: 'assets/ui/settings.png', back: 'assets/ui/back.svg' };
+    for (const key of ['menu', 'back']) {
+        files[artwork[key]] = files['assets/items/notebook.svg'];
+    }
+    files[artwork.settings] = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMq4AAAAASUVORK5CYII=';
+    files['assets/ui/guide.txt'] = Buffer.from('Button images').toString('base64');
+    replaceJson(files, 'engine.config.json', config => ({ ...config, player: { title: 'Night train' } }));
+    const root = await mountFixture(page, files);
+    const readPlayer = () => page.evaluate(async root => {
+        const { browserFsAdapter: fs } = await import('/src/services/fs/browserFsAdapter.ts');
+        return JSON.parse(await fs.readTextFile(`${root}/engine.config.json`)).player;
+    }, root);
+    const apply = async () => {
+        await page.getByRole('button', { name: 'Apply', exact: true }).click();
+        await expect(page.getByText('Saved engine config.', { exact: true })).toBeVisible();
+    };
+    await openFixture(page, root);
+    await openConfig(page, root);
+    const menus = page.getByRole('region', { name: 'Player menus' });
+    const fields = {
+        menu: menus.getByRole('combobox', { name: 'Game menu artwork', exact: true }),
+        settings: menus.getByRole('combobox', { name: 'Settings artwork', exact: true }),
+        back: menus.getByRole('combobox', { name: 'Back artwork', exact: true }),
+    };
+    await menus.getByText('Button artwork', { exact: true }).click();
+    for (const [role, path] of Object.entries(artwork)) {
+        const list = await fields[role].getAttribute('list');
+        const choices = menus.locator(`datalist[id="${list}"]`);
+        const choice = choices.locator(`option[value="/${path}"]`);
+        await expect(choice).toHaveCount(1);
+        await expect(choices.locator('option[value="/assets/ui/guide.txt"]')).toHaveCount(0);
+        await fields[role].fill(await choice.getAttribute('value'));
+    }
+    await apply();
+    await expect.poll(readPlayer).toEqual({ buttonArt: artwork, title: 'Night train' });
+
+    await page.evaluate(async () => {
+        const { useWorkbenchStore } = await import('/src/store/useWorkbenchStore.ts');
+        useWorkbenchStore.getState().clearTabs();
+    });
+    await openConfig(page, root);
+    await menus.getByText('Button artwork', { exact: true }).click();
+    for (const [role, path] of Object.entries(artwork)) {
+        await expect(fields[role]).toHaveValue(path);
+    }
+    await fields.settings.clear();
+    await apply();
+    await expect.poll(readPlayer).toEqual({ buttonArt: { back: artwork.back, menu: artwork.menu }, title: 'Night train' });
+
+    await menus.getByRole('button', { name: 'Use player defaults' }).click();
+    for (const field of Object.values(fields)) {
+        await expect(field).toHaveValue('');
+    }
+    await apply();
+    await expect.poll(readPlayer).toBeUndefined();
+});
 
 async function dragMenuAction(page, menu, action, target, touch) {
     const source = page.locator(`[data-player-menu="${menu}"][data-player-action="${action}"] button`);

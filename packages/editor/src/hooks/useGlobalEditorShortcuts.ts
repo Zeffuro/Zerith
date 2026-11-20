@@ -19,6 +19,7 @@ export function useGlobalEditorShortcuts() {
 }
 
 async function handleGlobalShortcut(event: KeyboardEvent): Promise<void> {
+    if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
     const project = useProjectStore.getState();
     const playtest = usePlaytestStore.getState();
     const isPlaytestRunning = playtest.request?.projectPath === project.projectPath && playtest.request?.generation === project.projectGeneration && (playtest.phase === 'starting' || playtest.phase === 'playing');

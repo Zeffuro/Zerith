@@ -1,0 +1,10 @@
+{
+    "opening_title": [
+        { "type": "screen_text", "style": "title", "text": "The Last Table", "duration": 1800 }
+    ],
+    "nightfall": [
+        { "type": "transition", "action": "fade_out", "duration": 320 },
+        { "type": "background", "assetUrl": "/assets/bg/cafe-night.webp" },
+        { "type": "transition", "action": "fade_in", "duration": 520 }
+    ]
+}

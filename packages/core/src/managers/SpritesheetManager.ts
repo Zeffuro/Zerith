@@ -5,20 +5,28 @@ import { ImageSource, Spritesheet, Texture } from 'pixi.js';
 import type { AssetResolver } from '../Engine';
 import type { SpritesheetConfig } from '../types';
 
+import { captureResourceFields, nativeResourceMethods, registerAssetResourceBindings } from '../runtime/assetResourceBindings';
 import { applyChromaKey } from '../utils/ChromaKey';
 
 type PendingSheet = { abort: AbortController; cancel: () => void; promise: Promise<Spritesheet> };
 
 export class SpritesheetManager {
+    #resolverRevision = 0;
     private destroyed = false;
+
     private loading = new Map<string, PendingSheet>();
     private readonly ownedSheets = new Set<Spritesheet>();
     private sheets: Map<string, Spritesheet> = new Map();
-
+    constructor() {
+        if (new.target === SpritesheetManager) registerAssetResourceBindings(this, () => {
+            const revision = this.#resolverRevision;
+            const fields = captureResourceFields(this, ['resolver', 'imageResolver', 'imageScope', 'imageSnapshot', 'sheetKey']);
+            return () => sheetMethods(this) && fields() && revision === this.#resolverRevision;
+        });
+    }
     public clear() {
         this.sheets.clear();
     }
-
     public destroy() {
         if (this.destroyed) return;
         this.destroyed = true;
@@ -31,28 +39,29 @@ export class SpritesheetManager {
         this.clear();
         this.loading.clear();
     }
-
     public getFrame(atlasUrl: string, frameName: string): Texture | undefined {
-        const sheet = this.sheets.get(atlasUrl);
+        const sheet = this.sheets.get(this.sheetKey(atlasUrl));
         if (!sheet) return undefined;
         return sheet.textures[frameName];
     }
 
-
     public getFrameNames(atlasUrl: string): string[] {
-        const sheet = this.sheets.get(atlasUrl);
+        const sheet = this.sheets.get(this.sheetKey(atlasUrl));
         if (!sheet) return [];
         return Object.keys(sheet.textures);
     }
 
-
     public has(atlasUrl: string): boolean {
-        return this.sheets.has(atlasUrl);
+        return this.sheets.has(this.sheetKey(atlasUrl));
     }
 
     public load(config: SpritesheetConfig): Promise<Spritesheet> {
         if (this.destroyed) return Promise.reject(new Error('Spritesheet manager is destroyed.'));
-        const key = config.atlasUrl;
+        const bindings = captureResourceFields(this, ['resolver', 'imageResolver', 'imageScope', 'imageSnapshot', 'sheetKey']);
+        const revision = this.#resolverRevision, scope = this.imageScope();
+        const image = this.imageSnapshot();
+        if (!bindings() || revision !== this.#resolverRevision) return Promise.reject(new Error('Spritesheet locale changed while loading.'));
+        const key = this.sheetKey(config.atlasUrl);
 
         const existing = this.sheets.get(key);
         if (existing) return Promise.resolve(existing);
@@ -68,11 +77,8 @@ export class SpritesheetManager {
             promise: new Promise<Spritesheet>((resolve, reject) => { resolveLoad = resolve; rejectLoad = reject; }),
         };
         this.loading.set(key, load);
-        const completion = this.doLoad(config, load.abort.signal).then(sheet => {
-            if (this.destroyed) {
-                sheet.destroy(true);
-                throw new Error('Spritesheet manager was destroyed while loading.');
-            }
+        const completion = this.doLoad(config, load.abort.signal, scope, image, revision, bindings).then(sheet => {
+            try { this.assertActive(load.abort.signal, scope, revision, bindings); } catch (error) { sheet.destroy(true); throw error; }
             this.ownedSheets.add(sheet);
             this.sheets.set(key, sheet);
             return sheet;
@@ -83,24 +89,31 @@ export class SpritesheetManager {
         return load.promise;
     }
 
-    public setResolver(resolver: AssetResolver) {
-        this.resolver = resolver;
+
+    public setImageResolver(resolver: (url: string) => string, scope: () => string, snapshot?: () => (url: string) => string): void {
+        this.#resolverRevision++; this.imageResolver = resolver; this.imageScope = scope; this.imageSnapshot = snapshot ?? (() => resolver);
     }
 
-    private assertActive(signal: AbortSignal) {
+
+    public setResolver(resolver: AssetResolver) {
+        this.#resolverRevision++; this.resolver = resolver;
+    }
+
+    private assertActive(signal: AbortSignal, scope: string, revision: number, bindings: () => boolean) {
+        if (!bindings() || revision !== this.#resolverRevision || this.imageScope() !== scope || !bindings() || revision !== this.#resolverRevision) throw new Error('Spritesheet locale changed while loading.');
         if (this.destroyed || signal.aborted) throw new Error('Spritesheet manager was destroyed while loading.');
     }
 
-    private async doLoad(config: SpritesheetConfig, signal: AbortSignal): Promise<Spritesheet> {
+    private async doLoad(config: SpritesheetConfig, signal: AbortSignal, scope: string, image: (url: string) => string, revision: number, bindings: () => boolean): Promise<Spritesheet> {
         const resolvedAtlasUrl = await this.resolve(config.atlasUrl);
-        this.assertActive(signal);
+        this.assertActive(signal, scope, revision, bindings);
         const response = await fetch(resolvedAtlasUrl, { signal });
-        this.assertActive(signal);
+        this.assertActive(signal, scope, revision, bindings);
         if (!response.ok) {
             throw new Error(`Failed to fetch spritesheet atlas: ${config.atlasUrl} (${response.status})`);
         }
         const atlasData = this.toPixiAtlasData(await response.json());
-        this.assertActive(signal);
+        this.assertActive(signal, scope, revision, bindings);
 
         const atlasDirectory = config.atlasUrl.slice(0, Math.max(0, config.atlasUrl.lastIndexOf('/') + 1));
         const imageName = this.resolveImageName(atlasData);
@@ -109,10 +122,10 @@ export class SpritesheetManager {
         }
         const imagePath = this.isAbsoluteImagePath(imageName) ? imageName : atlasDirectory + imageName;
 
-        const imageUrl = await this.resolve(imagePath);
-        this.assertActive(signal);
+        const imageUrl = await this.resolve(image(imagePath));
+        this.assertActive(signal, scope, revision, bindings);
         const img = await this.loadImage(imageUrl, signal);
-        this.assertActive(signal);
+        this.assertActive(signal, scope, revision, bindings);
         let source: ImageSource | undefined;
         let texture: Texture | undefined;
         let sheet: Spritesheet | undefined;
@@ -123,7 +136,7 @@ export class SpritesheetManager {
             sheet = new Spritesheet(texture, atlasData);
             // Pixi's parse batches still need their textures until the promise settles.
             await sheet.parse();
-            this.assertActive(signal);
+            this.assertActive(signal, scope, revision, bindings);
             return sheet;
         } catch (error) {
             if (sheet) sheet.destroy(true);
@@ -132,6 +145,11 @@ export class SpritesheetManager {
             throw error;
         }
     }
+
+    private imageResolver = (url: string) => url;
+
+    private imageScope = () => 'source';
+    private imageSnapshot = () => this.imageResolver;
 
     private isAbsoluteImagePath(path: string): boolean {
         return path.startsWith('/')
@@ -185,6 +203,8 @@ export class SpritesheetManager {
     }
 
     private resolver: AssetResolver = (url) => url;
+
+    private sheetKey = (url: string) => JSON.stringify([this.#resolverRevision, this.imageScope(), url]);
 
     private toPixiAtlasData(rawData: unknown): SpritesheetData {
         if (!isRecord(rawData)) {
@@ -279,3 +299,5 @@ function validateFrameBounds(frameName: string, field: string, value: unknown, d
         throw new Error(`Spritesheet frame '${frameName}' ${field} must contain finite numeric bounds.`);
     }
 }
+
+const sheetMethods = nativeResourceMethods(SpritesheetManager.prototype);

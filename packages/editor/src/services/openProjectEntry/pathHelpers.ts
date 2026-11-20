@@ -1,3 +1,5 @@
+import { canonicalPathForComparison } from '../../utils/pathComparison';
+
 export function basenameFromPath(path: string): string {
     const normalized = normalizeFilePath(path);
     const lastSlash = normalized.lastIndexOf('/');
@@ -10,6 +12,10 @@ export function isEngineConfigFilePath(path: string): boolean {
 
 export function isManifestFilePath(path: string): boolean {
     return basenameFromPath(path).toLowerCase() === 'game.json';
+}
+
+export function isProjectEngineConfigPath(path: string, projectPath: string | undefined): boolean {
+    return projectPath !== undefined && canonicalPathForComparison(path) === canonicalPathForComparison(`${projectPath}/engine.config.json`);
 }
 
 export function normalizeFilePath(path: string): string {

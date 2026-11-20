@@ -45,18 +45,7 @@ export function ReleaseNotesModal() {
         };
     }, [isOpen]);
 
-    useEffect(() => {
-        if (!isOpen) return;
-
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') closeReleaseNotesModal();
-        };
-
-        globalThis.addEventListener('keydown', onKeyDown);
-        return () => globalThis.removeEventListener('keydown', onKeyDown);
-    }, [closeReleaseNotesModal, isOpen]);
-
-    useDialogFocusTrap({ active: isOpen, containerReference: dialogReference });
+    useDialogFocusTrap({ active: isOpen, containerReference: dialogReference, onEscape: closeReleaseNotesModal });
     const backdropDismissal = useBackdropDismissal(closeReleaseNotesModal);
 
     if (!isOpen) return;

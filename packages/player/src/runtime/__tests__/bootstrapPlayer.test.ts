@@ -34,15 +34,20 @@ const mocks = vi.hoisted(() => {
     };
 });
 
-vi.mock('@zeffuro/zerith-core', () => ({
+vi.mock('@zeffuro/zerith-core', async () => {
+    const { registerEngineDisposal } = await import('../../../../core/src/runtime/engineDisposal');
+    return {
     bootstrapEngine: mocks.bootstrapEngine,
+    createDesktopAnnouncementQueue: () => Promise.resolve(undefined),
     EngineConfigSchema: {
         safeParse: (value: unknown) => ({ data: value, success: true }),
     },
     parseSceneFile: mocks.parseSceneFile,
+    registerEngineDisposal,
     resolveManifestValue: mocks.resolveManifestValue,
     resolveScenes: mocks.resolveScenes,
-}));
+    };
+});
 
 import { bootstrapPlayer } from '../bootstrapPlayer';
 

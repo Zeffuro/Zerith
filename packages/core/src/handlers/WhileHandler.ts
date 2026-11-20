@@ -1,6 +1,8 @@
 import type { IEvidenceManager, IFlowManager, IStateManager } from '../interfaces/managers';
-import type { BaseCommand, CommandHandler } from '../types';
+import type { BaseCommand, CommandHandler, ExecutionContext } from '../types';
 import type { Logger } from '../utils/Logger';
+
+import { childProvenance, generatedProvenance, loopIterations } from '../runtime/commandProvenance';
 
 export interface WhileCommand extends BaseCommand {
     all?: WhileCondition[];
@@ -41,7 +43,7 @@ export class WhileHandler implements CommandHandler<WhileCommand> {
         this.state = state;
     }
 
-    execute = (command: WhileCommand) => {
+    execute = (command: WhileCommand, context?: ExecutionContext) => {
         const body = Array.isArray(command.body) ? command.body : [];
         const maxIterations = Number.isFinite(command.maxIterations)
             ? Math.max(1, Number(command.maxIterations))
@@ -51,19 +53,27 @@ export class WhileHandler implements CommandHandler<WhileCommand> {
             return;
         }
 
+        const previous = context?.provenance.origin;
+        const iteration = previous?.kind === 'generated' && previous.reason === 'while-continuation'
+            ? (context?.provenance.iterations.at(-1)?.index ?? -1) + 1 : 0;
+        const iterations = context ? loopIterations(context, iteration) : [];
+        const provenance = context ? body.map((_command, index) => childProvenance(context, ['body'], index, iterations)) : [];
         if (maxIterations <= 1) {
             this.logger.warn(`[while] maxIterations reached (${maxIterations}); breaking loop.`);
-            this.flow.injectCommands(body);
+            if (context) this.flow.injectCommands(body, { entries: provenance, owner: context });
+            else this.flow.injectCommands(body);
             return;
         }
 
-        this.flow.injectCommands([
+        const commands: BaseCommand[] = [
             ...body,
             {
                 ...command,
                 maxIterations: maxIterations - 1,
             },
-        ]);
+        ];
+        if (context) this.flow.injectCommands(commands, { entries: [...provenance, generatedProvenance(context, 'while-continuation', iterations)], owner: context });
+        else this.flow.injectCommands(commands);
     };
 
     private evaluateCommand(command: WhileCommand): boolean {

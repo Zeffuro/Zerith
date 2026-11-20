@@ -1,3 +1,5 @@
+export const GAME_PREVIEW_STAGE_ID = 'zerith-game-preview-stage';
+
 export type GamePreviewAccessibilityAttributes = {
     canvas: {
         'aria-hidden': true;

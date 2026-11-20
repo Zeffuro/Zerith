@@ -1,4 +1,11 @@
+import type { PlayerPreferences } from './playerPreferences';
 import type { PlayerShellConfig } from './playerShellConfig';
+
+export function applyPlayerShellAccessibility(root: HTMLElement, preferences: Pick<PlayerPreferences, 'highContrast' | 'uiScale'>): void {
+    root.style.setProperty('--zerith-player-ui-scale', String(preferences.uiScale));
+    root.dataset.highContrast = String(preferences.highContrast);
+    root.dataset.enlarged = String(preferences.uiScale > 1);
+}
 
 export function applyPlayerShellAppearance(root: HTMLElement, config: PlayerShellConfig): void {
     const values = {

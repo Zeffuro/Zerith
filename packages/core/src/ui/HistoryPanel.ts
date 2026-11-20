@@ -8,6 +8,9 @@ import { createButton, createPanelTitle, registerFocusableButton } from './UICom
 
 export interface HistoryPanelConfig {
     maxLines?: number;
+    openCheckpoints?: () => void;
+    playVoice?: (entry: HistoryEntry) => void;
+    stopVoice?: () => void;
 }
 
 export interface HistoryPanelEntryView {
@@ -19,7 +22,7 @@ export interface HistoryPanelEntryView {
 export class HistoryPanel implements MenuPanel {
     public id = 'history';
     public label = 'Backlog';
-    private config: Required<HistoryPanelConfig>;
+    private config: { maxLines: number } & HistoryPanelConfig;
     private readonly history: Pick<IHistoryManager, 'getRecent'>;
 
     constructor(
@@ -46,14 +49,17 @@ export class HistoryPanel implements MenuPanel {
         root.addChild(bg);
         root.addChild(createPanelTitle(cfg, w, 'BACKLOG'));
 
-        const entries = this.history.getRecent(this.config.maxLines).map((entry) => formatHistoryPanelEntry(entry));
+        const entries = this.history.getRecent(this.config.maxLines);
         const padding = 40;
         const backMargin = 20;
         const backHeight = cfg.buttonHeight;
-        const contentAreaBottom = h - backHeight - backMargin * 2;
+        const contentAreaBottom = h - backHeight * (this.config.openCheckpoints ? 2 : 1) - backMargin * 3;
         let y = 78;
 
         const content = new Container();
+        const replayButtons: { action: () => void; bottom: number; control: Container; height: number; top: number; width: number }[] = [];
+        const playVoice = this.config.playVoice;
+        if (this.config.stopVoice) root.once('destroyed', this.config.stopVoice);
 
         const mask = new Graphics().rect(0, 60, w, contentAreaBottom - 60).fill(0xFF_FF_FF);
         root.addChild(mask);
@@ -67,7 +73,8 @@ export class HistoryPanel implements MenuPanel {
             empty.position.set(padding, y);
             content.addChild(empty);
         } else {
-            for (const entry of entries) {
+            for (const source of entries) {
+                const entry = formatHistoryPanelEntry(source);
                 const row = new Container();
                 const speakerText = new Text({
                     style: {
@@ -103,13 +110,22 @@ export class HistoryPanel implements MenuPanel {
                 timestampText.anchor.set(1, 0);
                 timestampText.position.set(w - (padding * 2) - 16, 12);
 
-                const rowHeight = Math.max(68, messageText.height + 48);
+                let rowHeight = Math.max(68, messageText.height + 48);
+                let replayControl: Container | undefined;
+                if (source.voice && playVoice) {
+                    const height = 30, top = y + rowHeight, width = Math.min(148, w - padding * 2 - 24);
+                    const action = () => playVoice(source);
+                    replayControl = createButton(theme, cfg, { fontSize: Math.min(cfg.fontSize, 17), height, label: 'Replay voice', width, x: 12 + width / 2, y: rowHeight }, action);
+                    replayButtons.push({ action, bottom: top + height, control: replayControl, height, top, width });
+                    rowHeight += height + 12;
+                }
                 const rowBackground = new Graphics()
                     .roundRect(0, 0, w - padding * 2, rowHeight, 6)
                     .fill({ alpha: 0.5, color: cfg.buttonColor })
                     .stroke({ alpha: 0.7, color: theme.borderColor, width: 1 });
 
                 row.addChild(rowBackground, speakerText, messageText, timestampText);
+                if (replayControl) row.addChild(replayControl);
                 row.position.set(padding, y);
                 content.addChild(row);
 
@@ -139,21 +155,34 @@ export class HistoryPanel implements MenuPanel {
 
         // Keyboard/gamepad scroll via navigate
         focus.onNavigateRaw = (direction: 'down' | 'left' | 'right' | 'up') => {
-            if (direction === 'up') {
+            if (direction === (replayButtons.length > 0 ? 'left' : 'up')) {
                 applyScroll(scrollStep);
                 return true;
             }
-            if (direction === 'down') {
+            if (direction === (replayButtons.length > 0 ? 'right' : 'down')) {
                 applyScroll(-scrollStep);
                 return true;
             }
             return false;
         };
 
+        if (this.config.openCheckpoints) {
+            const open = this.config.openCheckpoints;
+            const moments = createButton(theme, cfg, { label: 'Earlier moments', x: w / 2, y: h - backHeight * 2 - backMargin * 2 }, open);
+            root.addChild(moments);
+            registerFocusableButton(theme, cfg, focus, moments, open);
+        }
+
         const backButton = createButton(theme, cfg, { label: 'Back', x: w / 2, y: h - backHeight - backMargin }, onClose);
         root.addChild(backButton);
 
         registerFocusableButton(theme, cfg, focus, backButton, onClose);
+        for (const { action, bottom, control, height, top, width } of replayButtons.toReversed()) {
+            registerFocusableButton(theme, cfg, focus, control, action, { height, onFocus: () => {
+                if (bottom + scrollY > contentAreaBottom) applyScroll(contentAreaBottom - bottom - scrollY);
+                else if (top + scrollY < 60) applyScroll(60 - top - scrollY);
+            }, width });
+        }
 
         return { container: root };
     }
@@ -171,7 +200,7 @@ export function formatHistoryPanelEntry(entry: HistoryEntry): HistoryPanelEntryV
     return {
         speaker: entry.speaker.trim() || 'Narrator',
         text: cleanHistoryPanelText(entry.text) || '...',
-        timestamp: formatHistoryPanelTimestamp(entry.timestamp),
+        timestamp: `${formatHistoryPanelTimestamp(entry.timestamp)}${entry.readState ? ` · ${entry.readState.wasRead ? 'Previously read' : 'New line'}` : ''}`,
     };
 }
 

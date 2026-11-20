@@ -1,15 +1,23 @@
 import {
     bootstrapEngine,
+    type CharacterDefinition,
+    createDesktopAnnouncementQueue,
     type Engine,
     type EngineConfig,
     EngineConfigSchema,
     type GameManifest,
+    installGameplayAccessibility,
     parseSceneFile,
+    registerEngineDisposal,
     resolveManifestValue,
     resolveScenes,
     type Script,
 } from '@zeffuro/zerith-core';
+import { LocalizationConfigSchema } from '@zeffuro/zerith-core/schemas';
+import { resolveCompiledVoiceMatching } from '@zeffuro/zerith-core/utils/ContentCompiler';
+import { createLocaleFontOwner, createRuntimeLocalization } from '@zeffuro/zerith-core/utils/Localization';
 
+import { openAndroidPlayerSaves } from './androidPlayerSaves';
 import { mergeEngineConfigs } from './bootstrapConfig';
 import {
     createRuntimeContentPrefetcher,
@@ -19,9 +27,10 @@ import { createPlayerDisplayControls } from './desktopDisplayControls';
 import { resolveDesktopPlayer } from './desktopPlayer';
 import { configurePlayerAccessibilityShell } from './playerAccessibility';
 import { resolvePlayerBaseUrl } from './playerBaseUrl';
+import { loadPlayerLocales } from './playerLocalization';
 import { createDefaultPlayerPreferences, createPlayerPreferenceConfig, readPlayerPreferences } from './playerPreferences';
 import { createDefaultPlayerShell, type PlayerShell, type PlayerShellContext } from './playerShell';
-import { normalizePlayerShellConfig } from './playerShellConfig';
+import { normalizePlayerButtonArt, normalizePlayerShellConfig } from './playerShellConfig';
 import { createPlayerStorage } from './playerStorage';
 
 const defaultConfig: EngineConfig = {
@@ -76,6 +85,8 @@ export async function bootstrapPlayer(options: PlayerBootstrapOptions): Promise<
     } = options;
 
     const manifest = await loadManifest(resolveRuntimeUrl(manifestUrl, baseUrl));
+    const parsedLocalization = LocalizationConfigSchema.safeParse(manifest.localization ?? {});
+    const localeConfig = parsedLocalization.success ? parsedLocalization.data : undefined;
     const compiledContent = compiledContentUrl === false
         ? undefined
         : await loadCompiledContentManifest(resolveRuntimeUrl(compiledContentUrl, baseUrl));
@@ -86,7 +97,9 @@ export async function bootstrapPlayer(options: PlayerBootstrapOptions): Promise<
     const shellConfig = normalizePlayerShellConfig(authoredConfig.player, manifest.title);
     const useShell = options.shell !== false && shellConfig.enabled;
     const defaults = createDefaultPlayerPreferences(authoredConfig);
-    authoredConfig.storage = createPlayerStorage(manifest, authoredConfig.storage);
+    const storage = createPlayerStorage(manifest, authoredConfig.storage);
+    const androidSaves = useShell && !options.shell && !authoredConfig.storage ? await openAndroidPlayerSaves(storage) : undefined;
+    authoredConfig.storage = androidSaves?.storage ?? storage;
     const savedPreferences = readPlayerPreferences(useShell && shellConfig.rememberSettings ? authoredConfig.storage : undefined, defaults);
     const effectiveConfig = useShell ? createPlayerPreferenceConfig(authoredConfig, savedPreferences.preferences) : authoredConfig;
     await loadPlayerFont(effectiveConfig, baseUrl);
@@ -107,19 +120,31 @@ export async function bootstrapPlayer(options: PlayerBootstrapOptions): Promise<
         ]))
         : undefined;
 
-    const [characters, items, macros, scenes] = await Promise.all([
-        resolvedCharacters ? resolveManifestValue(resolvedCharacters) : Promise.resolve({}),
+    const [characters, items, macroDocument, scenes, locales] = await Promise.all([
+        resolvedCharacters ? resolveManifestValue<Record<string, CharacterDefinition>>(resolvedCharacters) : Promise.resolve<Record<string, CharacterDefinition>>({}),
         resolvedItems ? resolveManifestValue(resolvedItems) : Promise.resolve({}),
-        resolvedMacros ? resolveManifestValue(resolvedMacros) : Promise.resolve({}),
+        resolvedMacros ? resolveManifestValue<Record<string, Script>>(resolvedMacros) : Promise.resolve<Record<string, Script>>({}),
         resolvedScenes ? resolveScenes(resolvedScenes) : Promise.resolve({}),
+        loadPlayerLocales(manifest.localization, path => resolveRuntimeUrl(path, baseUrl)),
     ]);
 
-    const validatedScenes: Record<string, Script> = {};
-    for (const [name, sceneFile] of Object.entries(scenes)) {
-        validatedScenes[name] = parseSceneFile(sceneFile, { sceneName: name }).commands;
-    }
+    const macros = Object.fromEntries(Object.entries(macroDocument).filter(([name]) => !name.startsWith('$')));
+    const parsedScenes = Object.entries(scenes).map(([name, sceneFile]) => [name, parseSceneFile(sceneFile, { sceneName: name })] as const);
+    const validatedScenes: Record<string, Script> = Object.fromEntries(parsedScenes.map(([name, scene]) => [name, scene.commands]));
+    const sceneNamespaces = Object.fromEntries(parsedScenes.map(([name, scene]) => [name, typeof scene.metadata?.localeNamespace === 'string' ? scene.metadata.localeNamespace : undefined]));
+    const voiceIndex = resolveCompiledVoiceMatching({ macros, manifest, scenes }, compiledContent);
+    let resourceOwner = true;
+    const localeFonts = createLocaleFontOwner(url => resolveRuntimeUrl(url, baseUrl), () => resourceOwner);
+    const fontFamilies = await localeFonts.load(localeConfig?.profiles);
+    const localization = createRuntimeLocalization({ ...(voiceIndex ? { autoVoice: { index: voiceIndex } } : {}), defaultLocale: localeConfig?.defaultLocale, fontFamilies,
+        locales, macroNamespaces: localeConfig?.macroNamespaces, macros, profiles: localeConfig?.profiles, sceneNamespaces, scenes: validatedScenes }, useShell ? savedPreferences.preferences.locale : undefined);
 
-    const accessibilityShell = configurePlayerAccessibilityShell(canvas, effectiveConfig, { alwaysCreateLiveRegion: useShell, label: manifest.title });
+    const nativeAnnouncements = await createDesktopAnnouncementQueue(canvas.ownerDocument?.defaultView);
+    const accessibilityShell = configurePlayerAccessibilityShell(canvas, effectiveConfig, {
+        alwaysCreateLiveRegion: useShell,
+        label: manifest.title,
+        nativeAnnouncements,
+    });
     let engine: Engine;
     try { engine = await bootstrapEngine({
         assetResolver: (url) => resolveRuntimeUrl(url, baseUrl),
@@ -130,11 +155,13 @@ export async function bootstrapPlayer(options: PlayerBootstrapOptions): Promise<
             ? defaultBlipUrl
             : resolveRuntimeUrl(defaultBlipUrl, baseUrl),
         items,
+        localization: localization.resolve,
         macros,
         manifest,
         preloadAssets,
+        presentationResources: localization.resources,
         scenes: validatedScenes,
-    }); } catch (error) { accessibilityShell.dispose(); throw error; }
+    }); } catch (error) { resourceOwner = false; localeFonts.dispose(); accessibilityShell.dispose(); throw error; }
 
     const startScene = manifest.startScene ?? 'intro';
     const prefetcher = prefetchCompiledAssets && compiledContent
@@ -150,23 +177,38 @@ export async function bootstrapPlayer(options: PlayerBootstrapOptions): Promise<
 
     prefetcher?.prefetchGlobalAndScene(startScene);
     engine.events.on('scene:loaded', onSceneLoaded);
-    const destroyEngine = engine.destroy.bind(engine);
+    const clearVisualAnnouncements = accessibilityShell.clearVisualAnnouncements;
+    if (clearVisualAnnouncements) {
+        engine.events.on('presentation:cleared', clearVisualAnnouncements);
+        engine.events.on('state:loaded', clearVisualAnnouncements);
+        registerEngineDisposal(engine, () => {
+            engine.events.off('presentation:cleared', clearVisualAnnouncements);
+            engine.events.off('state:loaded', clearVisualAnnouncements);
+        });
+    }
     const display = typeof document === 'undefined' ? undefined : createPlayerDisplayControls(resolveDesktopPlayer(globalThis));
     let shell: PlayerShell | undefined;
-    engine.destroy = () => {
-        shell?.dispose();
-        display?.dispose();
-        engine.events.off('scene:loaded', onSceneLoaded);
-        prefetcher?.dispose();
-        accessibilityShell.dispose();
-        destroyEngine();
-    };
+    const gameplay = canvas.parentElement?.ownerDocument && installGameplayAccessibility(engine, {
+        container: canvas.parentElement,
+        focusTarget: canvas,
+        ...(useShell && display && !options.shell ? { openMenu: () => shell?.openMenu?.() } : {}),
+    });
+    if (gameplay) accessibilityShell.placeVisualDescriptions?.(gameplay.root);
+    registerEngineDisposal(engine, () => { resourceOwner = false; localeFonts.dispose(); });
+    registerEngineDisposal(engine, () => shell?.dispose());
+    registerEngineDisposal(engine, () => display?.dispose());
+    registerEngineDisposal(engine, () => { engine.events.off('scene:loaded', onSceneLoaded); });
+    registerEngineDisposal(engine, () => prefetcher?.dispose());
+    registerEngineDisposal(engine, () => accessibilityShell.dispose());
+    registerEngineDisposal(engine, () => gameplay?.dispose());
 
     try {
         if (useShell && display) {
             shell = (options.shell || createDefaultPlayerShell)({
-                baseUrl, canvas, config: shellConfig, defaults, display, engine,
-                preferences: savedPreferences.preferences, startScene, warning: savedPreferences.warning,
+                androidTouchControls: androidSaves !== undefined, baseUrl, canvas, characters: Object.fromEntries(Object.entries(characters ?? {}).map(([id, character]) =>
+                    [id, character?.displayName || character?.name || id])), commitSave: androidSaves?.commitSave, config: shellConfig, defaults, display, engine, gameplayControls: gameplay?.root,
+                localization, preferences: savedPreferences.preferences, setGameplaySuspended: gameplay?.setSuspended,
+                startScene, stopAccessibilitySpeech: accessibilityShell.stopSpeech, warning: savedPreferences.warning,
             });
             await shell.start();
         } else {
@@ -189,7 +231,12 @@ export async function loadEngineConfig(configUrl: string): Promise<EngineConfig 
         throw new Error(`Failed to load engine config from ${configUrl} (${response.status}).`);
     }
 
-    const result = EngineConfigSchema.safeParse(await response.json());
+    const input = await response.json() as { player?: { buttonArt?: unknown } } | null;
+    let result = EngineConfigSchema.safeParse(input);
+    if (!result.success && input?.player && Object.hasOwn(input.player, 'buttonArt')) {
+        const buttonArt = normalizePlayerButtonArt(input.player.buttonArt);
+        result = EngineConfigSchema.safeParse({ ...input, player: { ...input.player, buttonArt } });
+    }
     if (!result.success) {
         console.warn('[player] Ignoring invalid engine.config.json:', result.error.issues[0]?.message ?? 'schema validation failed');
         return undefined;
@@ -226,4 +273,3 @@ function resolveRuntimeUrl(assetPath: string, baseUrl: string): string {
     const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
     return new URL(sanitizedPath, normalizedBase).toString();
 }
-

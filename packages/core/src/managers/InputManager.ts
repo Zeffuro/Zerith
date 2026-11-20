@@ -3,6 +3,7 @@ import type { IEventBus } from '../interfaces/managers';
 export interface IInputContext {
     isOverlayOpen(): boolean;
     isStarted(): boolean;
+    scrollDialogue?(direction: 'down' | 'up'): boolean;
 }
 
 export interface InputConfig {
@@ -23,6 +24,7 @@ export interface InputConfig {
     navigateLeftKeys?: string[];
     navigateRightKeys?: string[];
     navigateUpKeys?: string[];
+    rollbackKey?: string;
     saveKey?: string;
 }
 
@@ -61,6 +63,7 @@ export class InputManager {
             navigateLeftKeys: ['ArrowLeft', 'a', 'A'],
             navigateRightKeys: ['ArrowRight', 'd', 'D'],
             navigateUpKeys: ['ArrowUp', 'w', 'W'],
+            rollbackKey: 'PageUp',
             saveKey: 's',
             ...config
         };
@@ -73,7 +76,8 @@ export class InputManager {
 
         this.canvas = canvas;
 
-        this.boundOnPointerDown = () => {
+        this.boundOnPointerDown = event => {
+            if (event.defaultPrevented) return;
             if (this.context.isStarted() && !this.context.isOverlayOpen()) {
                 this.events.emit('input:skip');
                 this.events.emit('input:next');
@@ -105,6 +109,13 @@ export class InputManager {
                 return;
             }
 
+            if (!overlayOpen && event.key === this.config.rollbackKey) {
+                if (event.shiftKey || event.repeat) return;
+                event.preventDefault();
+                this.events.emit('input:rollback');
+                return;
+            }
+
             const directions = [
                 ['up', this.config.navigateUpKeys],
                 ['down', this.config.navigateDownKeys],
@@ -114,6 +125,8 @@ export class InputManager {
             const navigation = directions.find(([, keys]) => keys.includes(event.key));
             if (navigation) {
                 event.preventDefault();
+                if (!overlayOpen && (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+                    && this.context.scrollDialogue?.(event.key === 'ArrowUp' ? 'up' : 'down')) return;
                 this.events.emit('input:navigate', navigation[0]);
                 if (overlayOpen) return;
             }
@@ -200,7 +213,10 @@ export class InputManager {
                         this.events.emit(overlayOpen ? 'input:back' : 'menu:toggle');
                     } else {
                         const direction = navigation.find(([, active]) => active);
-                        if (direction) this.events.emit('input:navigate', direction[0]);
+                        if (direction) {
+                            const [value] = direction;
+                            if (overlayOpen || (value !== 'up' && value !== 'down') || !this.context.scrollDialogue?.(value)) this.events.emit('input:navigate', value);
+                        }
                         if (!(direction && overlayOpen) && pressed(this.config.gamepadConfirmButton) && started) {
                             this.events.emit('input:confirm');
                         }

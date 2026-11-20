@@ -9,7 +9,7 @@ import { executeProjectValidationCommand } from './projectValidationCommand';
 export type ProjectValidationRunResult = { message: string; status: 'cancelled' } | ProjectValidationCommandResult;
 export type ProjectValidationSession = Pick<ProjectState, 'projectGeneration' | 'projectPath'>;
 
-type ValidationProject = Pick<ProjectState, 'dirtyFiles' | 'saveAllDirtyFiles'> & ProjectValidationSession;
+type ValidationProject = Pick<ProjectState, 'dirtyFiles' | 'saveAllDirtyFiles' | 'treeRevision'> & ProjectValidationSession;
 type ValidationRunDependencies = {
     cancel: (message: string) => void;
     execute: (projectPath: string, isCurrent: () => boolean) => Promise<ProjectValidationCommandResult>;
@@ -46,10 +46,15 @@ export function createProjectValidationRunner(dependencies: ValidationRunDepende
             }
 
             if (!isCurrent()) return { status: 'retired' };
-            if (dependencies.getProject().dirtyFiles.size > 0) return cancel(unsavedMessage);
-            const result = await Promise.race([dependencies.execute(session.projectPath, () => isCurrent() && dependencies.getProject().dirtyFiles.size === 0), retirement]);
+            const { dirtyFiles: savedDirtyFiles, treeRevision } = dependencies.getProject();
+            if (savedDirtyFiles.size > 0) return cancel(unsavedMessage);
+            const sameSavedFiles = () => {
+                const current = dependencies.getProject();
+                return current.dirtyFiles === savedDirtyFiles && savedDirtyFiles.size === 0 && current.treeRevision === treeRevision;
+            };
+            const result = await Promise.race([dependencies.execute(session.projectPath, () => isCurrent() && sameSavedFiles()), retirement]);
             if (result === retired || !isCurrent()) return { status: 'retired' };
-            if (dependencies.getProject().dirtyFiles.size > 0) return cancel('Validation cancelled because files changed while validation was running.');
+            if (!sameSavedFiles()) return cancel('Validation cancelled because files changed while validation was running.');
             return result;
         } catch (error) {
             if (!isCurrent()) return { status: 'retired' };

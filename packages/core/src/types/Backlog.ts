@@ -5,7 +5,7 @@ export interface DialogueBacklogEntry {
     expressionRef?: string;
     lineId?: string;
     namespace?: string;
-    path: number[];
+    path: (number | string)[];
     sceneName?: string;
     speaker: string;
     tags: string[];

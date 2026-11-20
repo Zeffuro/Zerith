@@ -1,0 +1,36 @@
+{
+    "john": {
+        "name": "John",
+        "displayName": "John",
+        "nameColor": "#ffd19b",
+        "displayDefaults": {
+            "anchorX": 0.5,
+            "anchorY": 1,
+            "heightRatio": 0.98,
+            "xRatio": 0.28,
+            "yRatio": 1.08
+        },
+        "poses": {
+            "neutral": "/assets/sprites/john-neutral.png",
+            "smile": "/assets/sprites/john-smile.png"
+        }
+    },
+    "lyn": {
+        "name": "Lyn",
+        "displayName": "Lyn",
+        "nameColor": "#f1c5ec",
+        "displayDefaults": {
+            "anchorX": 0.5,
+            "anchorY": 1,
+            "flip": true,
+            "heightRatio": 0.98,
+            "xRatio": 0.73,
+            "yRatio": 1.08
+        },
+        "poses": {
+            "neutral": "/assets/sprites/lyn-neutral.png",
+            "smile": "/assets/sprites/lyn-smile.png",
+            "worried": "/assets/sprites/lyn-worried.png"
+        }
+    }
+}

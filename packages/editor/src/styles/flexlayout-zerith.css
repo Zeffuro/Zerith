@@ -4,29 +4,29 @@
 }
 
 .flexlayout__layout {
-    --font-size: var(--dock-font-size);
-    --font-family: inherit;
+    --fl-font-size: var(--dock-font-size);
+    --fl-font-family: inherit;
 
-    --color-background: var(--editor-bg-app);
-    --color-text: var(--editor-text-normal);
+    --fl-color-background: var(--editor-bg-app);
+    --fl-color-text: var(--editor-text-normal);
 
-    --color-tabset-background: var(--editor-bg-app);
-    --color-tabset-header-background: var(--editor-bg-panel);
+    --fl-color-tabset-background: var(--editor-bg-app);
+    --fl-color-tabset-header-background: var(--editor-bg-panel);
 
-    --color-tab-background: transparent;
-    --color-tab-background-selected: var(--editor-bg-app);
-    --color-tabset-background-selected: var(--editor-bg-panel);
+    --fl-color-tab-background: transparent;
+    --fl-color-tab-background-selected: var(--editor-bg-app);
+    --fl-color-tabset-background-selected: var(--editor-bg-panel);
 
-    --color-tab-text: var(--editor-text-muted);
-    --color-tab-text-selected: var(--editor-text-primary);
+    --fl-color-tab-text: var(--editor-text-muted);
+    --fl-color-tab-text-selected: var(--editor-text-primary);
 
-    --color-tabset-divider-line: var(--editor-border-subtle);
+    --fl-color-tabset-divider-line: var(--editor-border-subtle);
 
-    --color-splitter: var(--editor-bg-panel-alt);
-    --color-splitter-drag: var(--editor-accent-primary);
+    --fl-color-splitter: var(--editor-bg-panel-alt);
+    --fl-color-splitter-drag: var(--editor-accent-primary);
 
-    --color-drag-rect-border: var(--editor-border-accent);
-    --color-drag-rect-background: rgba(0, 127, 212, 0.2);
+    --fl-color-drag-rect-border: var(--editor-border-accent);
+    --fl-color-drag-rect-background: rgba(0, 127, 212, 0.2);
 }
 
 .flexlayout__tab_button {

@@ -1,3 +1,4 @@
+import { parseSceneSource } from '../source';
 import { Logger } from './Logger';
 
 const logger = new Logger('[Manifest]');
@@ -25,20 +26,34 @@ export async function resolveManifestValue<T>(value: string | T): Promise<T> {
 
 /**
  * Resolves a scenes map where values can be inline scripts or file paths.
- * Returns the parsed JSON payload for each scene; callers decide whether it is
- * a legacy script array or a versioned scene envelope.
+ * JSON scenes retain their payload; writer scenes compile into scene envelopes.
  */
 export async function resolveScenes(
     scenes: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-    const resolved: Record<string, unknown> = {};
     const entries = Object.entries(scenes);
 
-    await Promise.all(
-        entries.map(async ([name, value]) => {
-            resolved[name] = await resolveManifestValue<unknown>(value);
-        })
+    const resolved = await Promise.all(
+        entries.map(async ([name, value]) => [name, typeof value === 'string' && /\.zerith$/iu.test(value.split(/[?#]/u, 1)[0])
+                ? await resolveWriterScene(value, name)
+                : await resolveManifestValue<unknown>(value)] as const)
     );
 
-    return resolved;
+    return Object.fromEntries(resolved);
+}
+
+async function resolveWriterScene(path: string, sceneName: string): Promise<unknown> {
+    try {
+        const response = await fetch(path);
+        if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        const result = parseSceneSource(await response.text(), { path, sceneName });
+        if (!result.success) {
+            throw new TypeError(result.diagnostics.filter(diagnostic => diagnostic.severity === 'error')
+                .map(diagnostic => `${path}:${diagnostic.span.start.line}:${diagnostic.span.start.column}: ${diagnostic.message}`).join('\n'));
+        }
+        return result.scene;
+    } catch (error) {
+        logger.error(`Failed to load scene source: ${path}`, error);
+        throw error;
+    }
 }

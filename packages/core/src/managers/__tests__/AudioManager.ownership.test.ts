@@ -8,7 +8,7 @@ vi.mock('@pixi/sound', async () => {
 import { sound } from '@pixi/sound';
 import { DOMAdapter } from 'pixi.js';
 
-import { createMockSound, createPixiSoundMock } from '../../test-utils/pixiSoundMock';
+import { createMockMediaInstance, createMockSound, createPixiSoundMock } from '../../test-utils/pixiSoundMock';
 import { AudioManager } from '../AudioManager';
 
 type Load = { alias: string; finish: (error?: Error) => void; resource: Resource; url: string };
@@ -58,9 +58,7 @@ describe('AudioManager resource ownership', () => {
         library.play.mockImplementation((...playArguments: unknown[]) => {
             const [alias, options] = playArguments as [string, { singleInstance?: boolean; volume: number }];
             const resource = aliases.get(alias)!;
-            if (options.singleInstance) resource.instances.length = 0;
-            resource.instances.push({ volume: options.volume });
-            return Promise.resolve();
+            return createMockMediaInstance(resource, options);
         });
         library.stop.mockImplementation((...stopArguments: unknown[]) => { aliases.get(stopArguments[0] as string)!.instances.length = 0; });
     });

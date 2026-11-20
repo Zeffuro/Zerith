@@ -8,6 +8,7 @@ import type { DropIndicator } from './types';
 import { usePluginRegistry } from '../../../hooks/usePluginRegistry';
 import { getPlugin } from '../../../plugins/commandPlugins';
 import { editorTheme as t } from '../../../theme/editorTheme';
+import { contextMenuAnchor, type ContextMenuAnchor, isContextMenuKey } from '../KeyboardContextMenu';
 import { formatSceneComposerPath } from './sceneComposerPathModel';
 
 type Properties = {
@@ -25,7 +26,7 @@ type Properties = {
     nodePath: ScriptPath;
     onClickNode: (event: React.MouseEvent, path: ScriptPath) => void;
 
-    onContextMenuNode: (event: React.MouseEvent, path: ScriptPath, node: PluginNode) => void;
+    onContextMenuNode: (anchor: ContextMenuAnchor, path: ScriptPath) => void;
     onDeleteRoot: (event: React.MouseEvent, index: number) => void;
 
     onDragEnd: () => void;
@@ -136,6 +137,7 @@ function TimelineNodeInner({
     const nodeBreadcrumb = formatSceneComposerPath(nodePath);
     const nodePathKey = nodePath.join('.') || 'root';
     const nestedScopeLabel = depth > 0 ? nodeBreadcrumb : undefined;
+    const buttonReference = React.useRef<HTMLButtonElement>(null);
 
     return (
         <div style={{ ...CONTAINER_STYLE, gap: `${2 * uiScale}px` }}>
@@ -143,7 +145,12 @@ function TimelineNodeInner({
                 data-node-path={nodePath.join('.')}
                 draggable={!dragDisabled}
                 onClick={(event) => onClickNode(event, nodePath)}
-                onContextMenu={(event) => onContextMenuNode(event, nodePath, node)}
+                onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const anchor = contextMenuAnchor(event);
+                    onContextMenuNode({ ...anchor, opener: buttonReference.current ?? anchor.opener }, nodePath);
+                }}
                 onDragEnd={onDragEnd}
                 onDragOver={(event) => {
                     if (dragDisabled) return;
@@ -182,7 +189,7 @@ function TimelineNodeInner({
                     borderTopWidth: '2px',
                     boxShadow: isActiveExecution ? `0 0 ${6 * uiScale}px rgba(74, 222, 128, 0.45)` : 'none',
                     cursor: dragDisabled ? 'default' : 'grab',
-                    marginLeft: `${depth * 16 * uiScale}px`,
+                    marginLeft: `min(${depth * 16 * uiScale}px, 25%)`,
                     padding: `${6 * uiScale}px ${10 * uiScale}px`,
                 }}
                 title={`${nodeBreadcrumb} (${nodePathKey})`}
@@ -239,6 +246,8 @@ function TimelineNodeInner({
 
                     {hasBranches ? (
                         <button
+                            aria-expanded={!isCollapsed}
+                            aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} branches at ${nodeBreadcrumb}`}
                             onClick={(event) => {
                                 event.stopPropagation();
                                 onToggleCollapse(nodePath);
@@ -260,20 +269,38 @@ function TimelineNodeInner({
 
                     {isMacroHeader ? <FolderTree color={t.syntax.flow} size={14 * uiScale} /> : plugin.icon(14 * uiScale)}
 
-                    <span style={{ color: t.text.primary, fontWeight: 'bold' }}>
-                        {highlightText(String(isMacroHeader ? 'macro' : node.type), searchQuery, uiScale)}
-                    </span>
-
-                    <span
+                    <button
+                        aria-keyshortcuts="Shift+F10"
+                        aria-pressed={selected}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onClickNode(event, nodePath);
+                        }}
+                        onKeyDown={(event) => {
+                            if (!isContextMenuKey(event)) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            onContextMenuNode(contextMenuAnchor(event), nodePath);
+                        }}
+                        ref={buttonReference}
                         style={{
+                            ...TRANSPARENT_ICON_BUTTON_STYLE,
                             color: isMacroHeader ? t.syntax.flow : t.text.muted,
+                            font: 'inherit',
+                            outlineOffset: '-2px',
                             overflow: 'hidden',
+                            padding: 0,
+                            textAlign: 'left',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
                         }}
+                        type="button"
                     >
+                        <span style={{ color: t.text.primary, fontWeight: 'bold', marginRight: `${8 * uiScale}px` }}>
+                            {highlightText(String(isMacroHeader ? 'macro' : node.type), searchQuery, uiScale)}
+                        </span>
                         {highlightText(isMacroHeader ? `Macro: ${summary}` : summary, searchQuery, uiScale)}
-                    </span>
+                    </button>
 
                     {nestedScopeLabel ? (
                         <span
@@ -314,6 +341,7 @@ function TimelineNodeInner({
                         )}
 
                         <button
+                            aria-label={`Delete command at ${nodeBreadcrumb}`}
                             onClick={(event) => onDeleteRoot(event, nodePath[0] as number)}
                             style={{
                                 ...TRANSPARENT_ICON_BUTTON_STYLE,

@@ -605,8 +605,9 @@ test.describe('editor visual smoke', () => {
 
         await callVisualSmokeHarness(page, 'selectDockPanel', 'project_validation');
         await page.getByRole('button', { name: 'Validate' }).click();
-        await expect(page.getByRole('status').filter({ hasText: 'Validation complete. No issues found.' })).toBeVisible();
-        await expect(page.getByText('No validation issues found.')).toBeVisible();
+        await expect(page.getByRole('status').filter({ hasText: 'Validation complete. 1 issue row found.' })).toBeVisible();
+        await expect(page.getByText(/Story routes from “intro”.*Coverage incomplete/u)).toBeVisible();
+        await expect(page.getByText('Reached a macro call', { exact: true })).toBeVisible();
 
         await callVisualSmokeHarness(page, 'openLocalizationWorkbench');
         await expect(page.getByText('Localization').first()).toBeVisible();
@@ -638,7 +639,8 @@ test.describe('editor visual smoke', () => {
         await callVisualSmokeHarness(page, 'selectDockPanel', 'project_validation');
         await page.getByRole('button', { name: 'Validate' }).click();
 
-        await expect(page.getByRole('status').filter({ hasText: 'Validation complete. 1 issue row found.' })).toBeVisible();
+        await expect(page.getByRole('status').filter({ hasText: 'Validation complete. 2 issue rows found.' })).toBeVisible();
+        await page.getByPlaceholder('Filter validation rows...').fill('Missing en text: scene.intro:intro.opening.001');
         await expect(page.getByText('Missing en text: scene.intro:intro.opening.001')).toBeVisible();
         await expect(page.getByRole('button', { name: 'Source' })).toBeVisible();
         await page.getByRole('button', { name: 'Locale' }).click();
@@ -648,11 +650,13 @@ test.describe('editor visual smoke', () => {
         await expect(page.getByLabel('Localization namespace filter')).toHaveValue('scene.intro');
         await expect(page.getByPlaceholder('Filter line IDs or text...')).toHaveValue('scene.intro:intro.opening.001');
         await expect(page.getByText('Missing locale entry')).toBeVisible();
-        const localeDraft = page.locator('textarea').first();
+        const localeDraft = page.getByRole('textbox', { name: 'Translation scene.intro:intro.opening.001', exact: true });
         await expect(localeDraft).toHaveValue('');
 
         await page.getByRole('button', { name: 'Fill Missing (1)' }).click();
         await expect(page.getByText('Prepared 1 missing locale entry from source text.')).toBeVisible();
+        await expect(localeDraft).toHaveCount(0);
+        await page.getByLabel('Localization row status filter').selectOption('all');
         await expect(localeDraft).toHaveValue('Every classic visual novel starts with a room, a choice, and a promise.');
         await expect(page.getByRole('button', { name: 'Save Locale' })).toBeEnabled();
     });

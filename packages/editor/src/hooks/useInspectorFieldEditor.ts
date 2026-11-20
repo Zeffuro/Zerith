@@ -39,7 +39,6 @@ export function useInspectorFieldEditor(index?: null | number) {
             borderRadius: t.radius.sm,
             color: t.text.primary,
             fontSize: 'inherit',
-            outline: 'none',
             padding: `${8 * uiScale}px`,
             width: '100%',
         }),

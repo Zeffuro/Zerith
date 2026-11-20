@@ -1,4 +1,4 @@
-import type { HistoryEntry } from '../../managers/HistoryManager';
+import type { HistoryEntry, HistoryReadState, HistoryVoice } from '../../managers/HistoryManager';
 import type { IBaseManager } from './IBaseManager';
 
 export interface IHistoryManager extends IBaseManager {
@@ -7,7 +7,7 @@ export interface IHistoryManager extends IBaseManager {
     getAll(): readonly HistoryEntry[];
     getRecent(count: number): HistoryEntry[];
     readonly length: number;
-    push(speaker: string, text: string): void;
+    push(speaker: string, text: string, readState?: HistoryReadState, voice?: HistoryVoice): void;
     serialize(): HistoryEntry[];
 }
 

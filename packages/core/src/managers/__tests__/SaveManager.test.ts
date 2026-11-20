@@ -230,6 +230,7 @@ describe('SaveManager', () => {
     it('records bounded dialogue history in save system state', async () => {
         const storage = createMemoryStorage();
         const history = Array.from({ length: 205 }, (_, index) => ({
+            readState: { lineId: `line-${index}`, namespace: 'intro', wasRead: index % 2 === 0 },
             speaker: `Speaker ${index}`,
             text: `Line ${index}`,
             timestamp: index,
@@ -253,6 +254,7 @@ describe('SaveManager', () => {
         const loaded = await manager.load(1);
         expect(loaded?.system.history).toHaveLength(200);
         expect(loaded?.system.history?.at(-1)).toMatchObject({
+            readState: { lineId: 'line-204', namespace: 'intro', wasRead: true },
             speaker: 'Speaker 204',
             text: 'Line 204',
             timestamp: 204,

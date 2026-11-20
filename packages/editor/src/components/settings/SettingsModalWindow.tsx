@@ -125,7 +125,7 @@ export function SettingsModalWindow({ children, onBackdropClick, uiScale }: Sett
     const backdropDismissal = useBackdropDismissal(onBackdropClick, {
         shouldIgnore: () => Date.now() < ignoreBackdropCloseUntilReference.current,
     });
-    useDialogFocusTrap({ containerReference: modalReference });
+    useDialogFocusTrap({ containerReference: modalReference, onEscape: onBackdropClick });
 
     return (
         <div

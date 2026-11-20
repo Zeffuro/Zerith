@@ -15,4 +15,5 @@ export * from './ISceneManager';
 export * from './ISpritesheetManager';
 export * from './IStartScreenManager';
 export * from './IStateManager';
+export * from './VoicePlayback';
 

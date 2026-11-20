@@ -183,7 +183,8 @@ export async function executeOpenProjectInCurrentWindow(
     return { status: ownsOpenedProject() ? 'opened-current' : 'cancelled' };
 }
 
-export function executeProjectOpenAction(options: ExecuteProjectOpenActionOptions): void {
+export function executeProjectOpenAction(options: ExecuteProjectOpenActionOptions, owns: () => boolean = () => true): void {
+    if (!owns()) return;
     if (options.action === 'applyAssetSelection') {
         useEditorStore.getState().setSelectedAssetPath(options.assetPath);
         return;
@@ -193,15 +194,21 @@ export function executeProjectOpenAction(options: ExecuteProjectOpenActionOption
 
     if (options.action === 'applyScriptFile') {
         project.setActiveFile(options.path, options.script);
+        if (!owns()) return;
         project.setActiveMacroName(undefined);
+        if (!owns()) return;
         project.setEditingAllMacrosFile(false);
+        if (!owns()) return;
         project.setMacroEntries([]);
         return;
     }
 
     project.setActiveMacroName(undefined);
+    if (!owns()) return;
     project.setEditingAllMacrosFile(true);
+    if (!owns()) return;
     project.setMacroEntries(options.entries);
+    if (!owns()) return;
     project.setActiveFile(options.path, []);
 }
 

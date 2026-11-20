@@ -11,6 +11,7 @@ import {
     getEditorUpdateFlowResultTone,
     runEditorUpdateCheck,
 } from '../../../services/editorUpdateClient';
+import { openFirstVnGuide } from '../../../services/firstVn/guide';
 import { fsPickProjectManifest } from '../../../services/fs';
 import { openLocalizationWorkbenchTab } from '../../../services/localizationWorkbench';
 import { openProjectEntry } from '../../../services/openProjectEntry';
@@ -94,6 +95,11 @@ export function MenuBar({ uiScale }: { uiScale: number }) {
     const undo = useScriptStore((state) => state.undo);
 
     useDismissiblePopup(!!openMenu, rootReference, () => setOpenMenu(undefined));
+
+    const closeMenuAndRestoreFocus = (key: MenuKey) => {
+        rootReference.current?.querySelector<HTMLElement>(`[data-menu-button="${CSS.escape(key)}"]`)?.focus();
+        setOpenMenu(undefined);
+    };
 
     const handleOpenProject = useCallback(async () => {
         try {
@@ -385,6 +391,7 @@ export function MenuBar({ uiScale }: { uiScale: number }) {
 
     const helpItems = useMemo<MenuItem[]>(
         () =>[
+            { label: 'Your First Visual Novel', onClick: openFirstVnGuide },
             { label: 'GitHub Repository', onClick: () => { void handleOpenRepository(); } },
             {
                 disabled: !isTauriRuntime(),
@@ -410,6 +417,12 @@ export function MenuBar({ uiScale }: { uiScale: number }) {
 
     return (
         <div
+            onKeyDown={(event) => {
+                if (!openMenu || event.key !== 'Escape') return;
+                event.preventDefault();
+                event.stopPropagation();
+                closeMenuAndRestoreFocus(openMenu);
+            }}
             ref={rootReference}
             style={{
                 alignItems: 'center',
@@ -437,7 +450,7 @@ export function MenuBar({ uiScale }: { uiScale: number }) {
                 >
                     <MenuDropdown
                         items={menuMap[k]}
-                        onItemSelected={() => setOpenMenu(undefined)}
+                        onItemSelected={() => closeMenuAndRestoreFocus(k)}
                         uiScale={uiScale}
                     />
                 </MenuButton>

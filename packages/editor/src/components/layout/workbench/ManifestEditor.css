@@ -1,0 +1,19 @@
+.manifest-editor {
+    container-type: inline-size;
+}
+
+.manifest-editor-layout {
+    grid-template-columns: 220px minmax(0, 1fr);
+    min-width: 0;
+}
+
+@container (width < 520px) {
+    .manifest-editor-layout {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    .manifest-editor-sections {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 86px), 1fr));
+    }
+}

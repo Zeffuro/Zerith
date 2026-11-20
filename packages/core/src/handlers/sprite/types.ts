@@ -2,6 +2,7 @@ import type { BaseCommand, SpriteFitMode } from '../../types';
 
 export interface SpriteCommand extends BaseCommand {
     action: 'animate' | 'hide' | 'move' | 'pose' | 'show';
+    altText?: string;
     anchorX?: number;
     anchorY?: number;
     animation?: string;
@@ -30,6 +31,7 @@ export interface SpriteState {
     anchorX?: number;
     anchorY?: number;
     animation?: string;
+    animationFrame?: number;
     assetUrl?: string;
     fit?: SpriteFitMode;
     flip?: boolean;

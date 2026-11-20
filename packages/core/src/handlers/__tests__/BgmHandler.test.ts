@@ -50,8 +50,8 @@ describe('BgmHandler', () => {
         await handler.execute({ action: 'play', assetUrl: 'assets/bgm/theme.mp3', type: 'bgm', volume: 0.6 });
 
         expect(resolveMock).toHaveBeenCalledWith('assets/bgm/theme.mp3');
-        expect(preloadAudioMock).toHaveBeenCalledWith('resolved:assets/bgm/theme.mp3');
-        expect(playBgmMock).toHaveBeenCalledWith('resolved:assets/bgm/theme.mp3', true, 0.6);
+        expect(preloadAudioMock).not.toHaveBeenCalled();
+        expect(playBgmMock).toHaveBeenCalledWith('resolved:assets/bgm/theme.mp3', true, 0.6, { signal: expect.any(AbortSignal) as unknown, source: { kind: 'url', url: 'assets/bgm/theme.mp3' } });
         expect(state.system.bgm).toBe('assets/bgm/theme.mp3');
     });
 
@@ -84,10 +84,12 @@ describe('BgmHandler', () => {
                 courtLoop: { duration: 8, loop: true, start: 2, volume: 0.5 },
             },
             source: 'resolved:assets/bgm/court.mp3',
-        });
+        }, { signal: expect.any(AbortSignal) as unknown });
         expect(playCueMock).toHaveBeenCalledWith('assets/bgm/court.sheet.json', 'courtLoop', {
             channel: 'bgm',
             loop: undefined,
+            signal: expect.any(AbortSignal) as unknown,
+            source: { cue: 'courtLoop', kind: 'cue', sheet: 'assets/bgm/court.sheet.json', source: 'assets/bgm/court.mp3' },
             volume: 0.7,
         });
         expect(playBgmMock).not.toHaveBeenCalled();
@@ -118,6 +120,8 @@ describe('BgmHandler', () => {
         expect(playCueMock).toHaveBeenCalledWith('/assets/bgm/intro.sheet.json', 'intro', {
             channel: 'bgm',
             loop: undefined,
+            signal: expect.any(AbortSignal) as unknown,
+            source: { cue: 'intro', kind: 'cue', sheet: '/assets/bgm/intro.sheet.json', source: '/assets/bgm/intro.mp3' },
             volume: 0.5,
         });
     });

@@ -1,0 +1,14 @@
+scene first_vn
+namespace first_vn
+command { "type": "background", "assetUrl": "/assets/bg/studio-morning.svg" }
+command { "type": "sprite", "action": "show", "id": "aria", "pose": "normal", "xRatio": 0.33 }
+command { "type": "bgm", "action": "play", "assetUrl": "/assets/bgm/studio-loop.wav", "loop": true }
+aria: "Welcome to the studio." [lineId="welcome", instant=true]
+command { "type": "bgm", "action": "stop" }
+choice [id="focus"]:
+  - "Sketch the room" [id="sketch", labelId="sketch.label"]:
+    command { "type": "sprite", "action": "pose", "id": "aria", "pose": "smile" }
+    aria: "Start with the light on the desk." [lineId="sketch.reply", instant=true]
+  - "Ask about the notebook" [id="ask", labelId="ask.label"]:
+    aria: "It's full of things I want to remember." [lineId="ask.reply", instant=true]
+aria: "We can begin here tomorrow." [lineId="ending", instant=true]

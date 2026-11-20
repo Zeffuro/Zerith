@@ -18,6 +18,7 @@ const hoistedMocks = vi.hoisted(() => {
     };
 
     return {
+        activeTabId: undefined as string | undefined,
         applyAssetSelection: vi.fn(),
         applyMacrosFile: vi.fn(),
         applyScriptFile: vi.fn(),
@@ -40,6 +41,7 @@ const hoistedMocks = vi.hoisted(() => {
         makeTabId: vi.fn((kind: string, path: string) => `${kind}:${path}`),
         state,
         tabs: [] as WorkbenchTab[],
+        workbenchListeners: new Set<(state: { activeTabId?: string }) => void>(),
     };
 });
 
@@ -69,6 +71,8 @@ export function resetOpenProjectEntryMocks(): void {
     hoistedMocks.state.projectGeneration = 1;
     hoistedMocks.state.projectPath = '/project';
     hoistedMocks.tabs = [];
+    hoistedMocks.activeTabId = undefined;
+    hoistedMocks.workbenchListeners.clear();
 
     hoistedMocks.getCurrentProjectPath.mockImplementation(() => hoistedMocks.state.projectPath);
     hoistedMocks.getPreferredCharactersView.mockImplementation((fallback?: 'json' | 'timeline') => fallback ?? 'json');
@@ -125,7 +129,10 @@ vi.mock('../store/storeBootstrap', () => ({
 
 vi.mock('../store/useWorkbenchStore', () => ({
     makeTabId: hoistedMocks.makeTabId,
-    useWorkbenchStore: { getState: () => ({ tabs: hoistedMocks.tabs }) },
+    useWorkbenchStore: {
+        getState: () => ({ activeTabId: hoistedMocks.activeTabId, tabs: hoistedMocks.tabs }),
+        subscribe: (listener: (state: { activeTabId?: string }) => void) => { hoistedMocks.workbenchListeners.add(listener); return () => hoistedMocks.workbenchListeners.delete(listener); },
+    },
 }));
 
 vi.mock('../services/fs', () => ({

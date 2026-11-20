@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
-import path from 'node:path';
 
-const controlsModule = `/@fs/${path.resolve('packages/player/src/runtime/desktopDisplayControls.ts').replaceAll('\\', '/')}`;
+const controlsModule = 'http://127.0.0.1:1423/src/runtime/desktopDisplayControls.ts';
 
 async function setup(page, delayed = false) {
     await page.goto('/');

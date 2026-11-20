@@ -1,0 +1,18 @@
+The Last Table
+
+John and Lyn illustrations by Breezy. Selected PNGs from Visual Novel Sprites!,
+renamed for the project. The creator lists the pack as CC0 and asks that their
+art be kept out of generative AI use.
+https://breezy-the-cat.itch.io/visual-novel-sprites
+
+Cafe Memoria backgrounds by Uncle Mugen (mugenjohncel), WebP conversion by
+Alte. Evening and night interiors, used with permission for free and commercial
+projects under the source pack’s terms.
+https://alte.itch.io/uncle-mugens-backgrounds
+
+The two English “Ready?” clips are from Kenney’s CC0 Voiceover Pack. Original
+Female/ready.ogg and Male/ready.ogg converted to WAV.
+https://kenney.nl/assets/voiceover-pack
+
+Studio loop from Zerith’s First VN Tutorial. Story and direction are original
+to this example project.

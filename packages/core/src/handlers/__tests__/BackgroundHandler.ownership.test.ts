@@ -38,6 +38,36 @@ function fixture() {
 describe('BackgroundHandler pending-load ownership', () => {
     afterEach(() => vi.restoreAllMocks());
 
+    it('describes only the committed background and keeps restored and decorative images quiet', async () => {
+        const h = fixture();
+        const descriptions = vi.fn<(description: string) => void>();
+        h.events.on('presentation:description', description => descriptions(description));
+        const delayed = deferred<Texture>();
+        h.load.mockReturnValueOnce(delayed.promise);
+        const old = h.handler.execute({ altText: 'The stage is empty.', assetUrl: 'old', type: 'background' });
+        await h.handler.execute({ altText: '  The entrance is barred.  ', assetUrl: 'current', type: 'background' });
+        delayed.resolve(Texture.EMPTY);
+        await old;
+        await h.handler.execute({ altText: '  ', assetUrl: 'decorative', type: 'background' });
+        h.load.mockRejectedValueOnce(new Error('Missing image'));
+        await expect(h.handler.execute({ altText: 'Missing', assetUrl: 'missing', type: 'background' })).rejects.toThrow('Missing image');
+        h.restore('restored');
+        await vi.waitFor(() => expect(h.layer.children).toHaveLength(1));
+        expect(descriptions.mock.calls).toEqual([['The entrance is barred.']]);
+        h.handler.destroy();
+    });
+
+    it('retires a description for later listeners when an earlier listener clears the stage', async () => {
+        const h = fixture();
+        const descriptions = vi.fn();
+        h.events.on('presentation:description', () => h.handler.reset());
+        h.events.on('presentation:description', (value, current) => { if (current()) descriptions(value); });
+        await h.handler.execute({ altText: 'A light flickers.', assetUrl: 'image', type: 'background' });
+        expect(descriptions).not.toHaveBeenCalled();
+        expect(h.layer.children).toHaveLength(0);
+        h.handler.destroy();
+    });
+
     it('keeps B visible and saved when A completes after reset and B', async () => {
         const h = fixture();
         const delayed = deferred<Texture>();

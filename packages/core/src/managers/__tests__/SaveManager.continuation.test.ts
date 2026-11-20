@@ -27,7 +27,7 @@ describe('SaveManager continuation validation', () => {
         const manager = new SaveManager({ ...h.context, getFlowContinuation: () => snapshot }, h.storage);
         manager.save(1);
         snapshot.injectedCommands.length = 0;
-        expect(await manager.load(1)).toMatchObject({ continuation, saveSchemaVersion: 2 });
+        expect(await manager.load(1)).toMatchObject({ continuation, saveSchemaVersion: 3 });
     });
 
     it('leaves an existing slot untouched when capture is unsafe', () => {
@@ -44,7 +44,7 @@ describe('SaveManager continuation validation', () => {
         expect(await new SaveManager(h.context, h.storage).load(1)).toBeUndefined();
     });
 
-    it.each([3, -1, '2', JSON.parse('null') as unknown])('rejects unknown explicit save version %s', async saveSchemaVersion => {
+    it.each([4, -1, '2', JSON.parse('null') as unknown])('rejects unknown explicit save version %s', async saveSchemaVersion => {
         const h = harness();
         h.values.set('zerith_save_1', JSON.stringify({ index: 0, saveSchemaVersion, sceneName: 'intro', state: {} }));
         expect(await new SaveManager(h.context, h.storage).load(1)).toBeUndefined();

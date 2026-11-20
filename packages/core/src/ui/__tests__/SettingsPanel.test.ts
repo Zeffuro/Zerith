@@ -22,8 +22,8 @@ describe('SettingsPanel helpers', () => {
 
     it('maps text size to and from the settings slider', () => {
         expect(textSizeToSliderValue(14)).toBe(0);
-        expect(textSizeToSliderValue(40)).toBe(1);
-        expect(sliderValueToTextSize(0.5)).toBe(27);
+        expect(textSizeToSliderValue(72)).toBe(1);
+        expect(sliderValueToTextSize(0.5)).toBe(43);
     });
 
     it('maps typewriter delay to and from the settings slider', () => {

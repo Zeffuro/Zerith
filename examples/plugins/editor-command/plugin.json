@@ -1,0 +1,8 @@
+{
+    "id": "example.editor-marker",
+    "name": "Editor Marker Starter",
+    "version": "1.0.0",
+    "pluginApiVersion": 1,
+    "entry": "index.mjs",
+    "capabilities": ["commands"]
+}

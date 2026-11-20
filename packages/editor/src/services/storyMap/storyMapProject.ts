@@ -7,18 +7,19 @@ import type { StoryMap, StoryMapInput, StoryMapSource } from './storyMapModel';
 import { resolveProjectFilePath } from '../../store/project/projectPreparation';
 import { canonicalPathForComparison, normalizePathForComparison } from '../../utils/pathComparison';
 import { isRecord } from '../../utils/typeGuards';
+import { isWriterScenePath, parseSceneText } from '../sceneDocuments/reader';
 import { buildStoryMap } from './storyMapModel';
 
 export type StoryMapFile = { error: string } | { text: string };
 export type StoryMapFiles = ReadonlyMap<string, StoryMapFile>;
-export type StoryMapProject = Pick<ProjectState, 'macros' | 'manifest' | 'projectPath' | 'scenePaths' | 'scenes'>;
+export type StoryMapProject = Partial<Pick<ProjectState, 'sceneDocuments'>> & Pick<ProjectState, 'macros' | 'manifest' | 'projectPath' | 'scenePaths' | 'scenes'>;
 type ManifestDraft = { macros?: unknown; scenes?: Record<string, unknown>; startScene?: string };
 // The graph walks recursively, so bound draft nesting before invoking it.
 const maxMapNesting = 256;
 
-export function isStoryMapSceneReadable(text: string | undefined): boolean {
+export function isStoryMapSceneReadable(text: string | undefined, path = ''): boolean {
     if (text === undefined) return false;
-    try { parseCommands(JSON.parse(text)); return true; }
+    try { if (isWriterScenePath(path)) parseSceneText(path, text); else parseCommands(JSON.parse(text)); return true; }
     catch { return false; }
 }
 
@@ -49,11 +50,26 @@ export function prepareStoryMap(project: StoryMapProject, tabs: WorkbenchTab[], 
         const descriptorSource = { filePath: manifestPath, jsonPath: ['scenes', name] };
         const path = typeof value === 'string' ? resolveProjectFilePath(project.projectPath ?? '', value) : undefined;
         const loadedName = path ? Object.keys(project.scenePaths).find(key => samePath(project.scenePaths[key], path)) : undefined;
-        const loaded = loadedName === undefined ? undefined : validLoadedCommands(project.scenes[loadedName]);
+        const loaded = loadedName === undefined || isWriterScenePath(path) ? undefined : validLoadedCommands(project.scenes[loadedName]);
         try {
             let candidate: unknown = value;
             if (path) {
                 const key = canonicalPathForComparison(path);
+                if (isWriterScenePath(path)) {
+                    const tab = tabs.find(entry => canonicalPathForComparison(entry.path) === key);
+                    const record = project.sceneDocuments?.[key];
+                    if (tab || record) {
+                        if (!record || record.status !== 'settled' || (tab && (tab.textContent ?? tab.savedTextContent) !== record.text) || !record.result.success) {
+                            missing.set(name, descriptorSource);
+                            issues.push(`The scene ${name} source is ${record?.status === 'pending' ? 'pending validation' : 'unavailable'}. No routes from this scene are shown.`);
+                            continue;
+                        }
+                        validateNestedCommands(record.result.scene.commands);
+                        scenes.set(name, record.result.scene.commands);
+                        sources.set(name, { filePath: path, jsonPath: [], scriptPath: [] });
+                        continue;
+                    }
+                }
                 if (!drafts.has(key) && !files.has(key) && loaded !== undefined) {
                     scenes.set(name, loaded);
                     sources.set(name, { filePath: path, jsonPath: [], scriptPath: [] });
@@ -61,7 +77,7 @@ export function prepareStoryMap(project: StoryMapProject, tabs: WorkbenchTab[], 
                 }
                 const text = read(path, `scene ${name}`);
                 if (text === undefined) { missing.set(name, descriptorSource); continue; }
-                candidate = JSON.parse(text);
+                candidate = isWriterScenePath(path) ? parseSceneText(path, text, name).commands : JSON.parse(text);
             }
             const commands = parseCommands(candidate);
             const envelope = isRecord(candidate);
@@ -71,7 +87,7 @@ export function prepareStoryMap(project: StoryMapProject, tabs: WorkbenchTab[], 
             scenes.set(name, commands);
             sources.set(name, source);
         } catch (error) {
-            if (path && loaded !== undefined && drafts.has(canonicalPathForComparison(path))) {
+            if (path && !isWriterScenePath(path) && loaded !== undefined && drafts.has(canonicalPathForComparison(path))) {
                 scenes.set(name, loaded);
                 sources.set(name, { filePath: path, jsonPath: [], scriptPath: [] });
                 issues.push(`The unsaved scene ${name} cannot be mapped yet. Showing its loaded version.`);

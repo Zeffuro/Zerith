@@ -2,6 +2,11 @@ import { lazy, type ReactNode, Suspense } from 'react';
 
 import type { ScriptViewMode, WorkbenchResourceKind } from '../../store/workbench/types';
 
+import { currentSceneDocument } from '../../services/sceneDocuments/authority';
+import { flushSceneDocument } from '../../services/sceneDocuments/compilation';
+import { closeSceneDocumentHistoryGroup } from '../../services/sceneDocuments/history';
+import { isWriterScenePath } from '../../services/sceneDocuments/reader';
+import { useProjectStore } from '../../store/storeBootstrap';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useWorkbenchStore } from '../../store/useWorkbenchStore';
@@ -11,11 +16,14 @@ import { LocalizationPanel } from '../tools/LocalizationPanel';
 import { Timeline } from './timeline/Timeline';
 import { GitDiffViewer } from './workbench/GitDiffViewer';
 
+const NarrativeSourceEditor = lazy(() => import('./workbench/NarrativeSourceEditor').then(m => ({ default: m.NarrativeSourceEditor })));
 const ScriptJsonEditor = lazy(() => import('./workbench/ScriptJsonEditor').then((m) => ({ default: m.ScriptJsonEditor })));
+const SceneSourceEditor = lazy(() => import('./workbench/SceneSourceEditor').then(m => ({ default: m.SceneSourceEditor })));
 const ManifestEditor = lazy(() => import('./workbench/ManifestEditor').then((m) => ({ default: m.ManifestEditor })));
 const EngineConfigEditor = lazy(() => import('./workbench/EngineConfigEditor').then((m) => ({ default: m.EngineConfigEditor })));
 const ItemsEditor = lazy(() => import('./workbench/ItemsEditor').then((m) => ({ default: m.ItemsEditor })));
 const CharactersEditor = lazy(() => import('./workbench/CharactersEditor').then((m) => ({ default: m.CharactersEditor })));
+const FirstVnGuide = lazy(() => import('../project/FirstVnGuide').then(m => ({ default: m.FirstVnGuide })));
 const SpritesheetEditorPanel = lazy(() => import('../editors/SpritesheetEditorPanel').then((m) => ({ default: m.SpritesheetEditorPanel })));
 const AudiosheetEditorPanel = lazy(() => import('../editors/AudiosheetEditorPanel').then((m) => ({ default: m.AudiosheetEditorPanel })));
 
@@ -24,6 +32,7 @@ type ToggleableWorkbenchKind = Extract<WorkbenchResourceKind, 'characters' | 'en
 type ViewToggleToolbarProperties = {
     currentView: ScriptViewMode;
     onToggle: (view: ScriptViewMode) => void;
+    sourceLabel?: string;
     timelineLabel?: 'Timeline' | 'Visual';
     uiScale: number;
 };
@@ -34,6 +43,8 @@ export function EditorSurface() {
     const editorScale = useSettingsStore((state) => state.editorScale);
     const uiScale = resolveComponentScale(globalUiScale, editorScale);
     const activeTab = useWorkbenchStore((s) => s.activeTab());
+    const projectGeneration = useProjectStore(state => state.projectGeneration);
+    useProjectStore(state => state.sceneDocuments);
     const lastScriptView = useWorkbenchStore((s) => s.lastScriptView);
     const lastMacrosView = useWorkbenchStore((s) => s.lastMacrosView);
     const lastManifestView = useWorkbenchStore((s) => s.lastManifestView);
@@ -82,6 +93,23 @@ export function EditorSurface() {
     );
 
     if (!activeTab) return <div style={{ opacity: 0.7, padding: 16 }}>Open a file from Explorer.</div>;
+    if (activeTab.kind === 'firstVnGuide') return <Suspense fallback={<div>Loading tutorial...</div>}><FirstVnGuide step={activeTab.tutorialStep ?? 1} tabId={activeTab.id} uiScale={uiScale} /></Suspense>;
+    if (activeTab.kind === 'narrativeSource' && activeTab.narrativeSource) return <Suspense fallback={<div>Loading source snapshot...</div>}><NarrativeSourceEditor key={activeTab.id} snapshot={activeTab.narrativeSource} /></Suspense>;
+    if (activeTab.kind === 'script' && isWriterScenePath(activeTab.path)) {
+        const document = currentSceneDocument(activeTab.path);
+        const valid = document?.status === 'settled' && document.result.success;
+        const toggleView = (view: ScriptViewMode) => {
+            closeSceneDocumentHistoryGroup(activeTab.path);
+            if (view === 'timeline') {
+                const settled = flushSceneDocument(activeTab.path, 'visual view');
+                setLastScriptView(settled?.status === 'settled' && settled.result.success ? view : 'json');
+            } else setLastScriptView(view);
+        };
+        return <div style={{ display: 'grid', gridTemplateRows: 'auto 1fr', height: '100%' }}>
+            <ViewToggleToolbar currentView={valid ? lastScriptView : 'json'} onToggle={toggleView} sourceLabel="Source" uiScale={uiScale} />
+            {valid && lastScriptView === 'timeline' ? <Timeline /> : <Suspense fallback={<div>Loading source editor...</div>}><SceneSourceEditor key={`${projectGeneration}:${activeTab.id}:${document?.epoch ?? 0}`} uiScale={uiScale} /></Suspense>}
+        </div>;
+    }
 
     const kindEditorMap: Record<
         ToggleableWorkbenchKind,
@@ -196,7 +224,7 @@ export function EditorSurface() {
     return jsonEditor;
 }
 
-function ViewToggleToolbar({ currentView, onToggle, timelineLabel = 'Timeline', uiScale }: ViewToggleToolbarProperties) {
+function ViewToggleToolbar({ currentView, onToggle, sourceLabel = 'JSON', timelineLabel = 'Timeline', uiScale }: ViewToggleToolbarProperties) {
     const viewButton = (active: boolean) => ({
         background: active ? t.bg.selected : t.bg.panel,
         border: `1px solid ${active ? t.border.accent : t.border.button}`,
@@ -218,11 +246,11 @@ function ViewToggleToolbar({ currentView, onToggle, timelineLabel = 'Timeline', 
                 padding: `${6 * uiScale}px`,
             }}
         >
-            <button onClick={() => onToggle('timeline')} style={viewButton(currentView === 'timeline')}>
+            <button aria-pressed={currentView === 'timeline'} onClick={() => onToggle('timeline')} style={viewButton(currentView === 'timeline')}>
                 {timelineLabel}
             </button>
-            <button onClick={() => onToggle('json')} style={viewButton(currentView === 'json')}>
-                JSON
+            <button aria-pressed={currentView === 'json'} onClick={() => onToggle('json')} style={viewButton(currentView === 'json')}>
+                {sourceLabel}
             </button>
             <span style={{ color: t.text.muted, fontSize: `${12 * uiScale}px`, marginLeft: 8 }}>Current: {currentView}</span>
         </div>

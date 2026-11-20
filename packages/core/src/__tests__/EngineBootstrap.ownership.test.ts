@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { EngineDeps } from '../Engine';
+import type { BaseCommand } from '../types';
 
 const mocks = vi.hoisted(() => ({ bind: vi.fn(), create: vi.fn(), handlers: vi.fn(), panels: vi.fn(() => []) }));
 vi.mock('../bootstrap/createManagers', () => ({ createManagers: mocks.create }));
@@ -10,6 +11,7 @@ vi.mock('../bootstrap/bindDefaultInputEvents', () => ({ bindDefaultInputEvents: 
 
 import { Engine } from '../Engine';
 import { bootstrapEngine } from '../EngineBootstrap';
+import { authoredProvenance } from '../runtime/commandProvenance';
 
 function deferred() {
     let resolve!: () => void;
@@ -25,6 +27,8 @@ function harness() {
     const audio = Object.assign(managers.audio, { init: vi.fn(async () => {}), stopAll: vi.fn() });
     const input = Object.assign(managers.input, { attach: vi.fn(), detach: vi.fn() });
     const assets = Object.assign(managers.assets, { preloadCharacterAssets: vi.fn(async () => {}), setResolver: vi.fn() });
+    Object.assign(managers.events, { off: vi.fn(), on: vi.fn() });
+    Object.assign(managers.scenes, { loadOwnedContent: vi.fn() });
     const flow = Object.assign(managers.flow, { destroyHandlers: vi.fn(), reset: vi.fn(), resetHandlers: vi.fn(), stop: vi.fn() });
     Object.assign(managers.animations, { clear: vi.fn() });
     Object.assign(managers.history, { clear: vi.fn() });
@@ -32,7 +36,7 @@ function harness() {
     Object.assign(managers.state, { clear: vi.fn(), loadPersistentState: vi.fn() });
     Object.assign(managers.spritesheets, { setResolver: vi.fn() });
     const saves = Object.assign(managers.saves, { loadGlobalState: vi.fn(() => ({})) });
-    mocks.create.mockReturnValue({ deps: managers, flow, saveManager: saves, state: managers.state });
+    mocks.create.mockReturnValue({ deps: managers, flow, logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() }, saveManager: saves, sceneManager: managers.scenes, state: managers.state });
     return { assets, audio, display, flow, input, managers, saves };
 }
 
@@ -106,6 +110,9 @@ describe('bootstrap initialization ownership', () => {
         const engine = await bootstrapEngine({ canvas, signal: controller.signal });
         expect(h.input.attach).toHaveBeenCalledWith(canvas);
         expect(mocks.bind).toHaveBeenCalledWith(engine);
+        const subscriptions = Object.getOwnPropertyDescriptor(h.managers.events, 'on')!.value as ReturnType<typeof vi.fn>;
+        expect(subscriptions.mock.calls.map(call => String(call[0]))).toEqual(['flow:presentation_settled', 'choice:shown', 'flow:execution']);
+        expect(Object.hasOwn(engine, 'destroy')).toBe(false);
         controller.abort();
         expect(h.display.destroy).not.toHaveBeenCalled();
         engine.destroy();
@@ -130,4 +137,21 @@ describe('bootstrap initialization ownership', () => {
         await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(2));
         for (const [name, manager] of Object.entries(h.managers)) { if (name !== 'flow') expect(manager.destroy).toHaveBeenCalledOnce(); }
     });
+});
+
+
+it('passes an exact namespace presentation resolver to handlers while retaining authored scene and macro arrays', async () => {
+    const h = harness();
+    const scene = [{ instant: true, lineId: 'shared', speaker: '', text: 'Source', type: 'dialogue' }];
+    const macro = [{ instant: true, lineId: 'shared', speaker: '', text: 'Source', type: 'dialogue' }];
+    const loadOwnedContent = vi.fn<(scenes: Record<string, BaseCommand[]>, macros: Record<string, BaseCommand[]>) => void>();
+    Object.assign(h.managers.scenes, { loadOwnedContent });
+    await bootstrapEngine({ canvas, locales: { fr: { locale: 'fr', namespaces: { alternate: { shared: 'Macro' }, custom: { shared: 'Scene' } } } }, macros: { one: macro }, manifest: { localization: { defaultLocale: 'fr', macroNamespaces: { one: 'alternate' } } }, sceneNamespaces: { A: 'custom' }, scenes: { A: scene } });
+    const options = mocks.handlers.mock.calls.at(-1)![0] as { localization: import('../runtime/presentationLocalization').PresentationTextResolver };
+    const request = { kind: 'dialogue' as const, lineId: 'shared', source: 'Source' };
+    expect(options.localization(request, { executionScene: 'B', generation: 0, occurrence: 0, provenance: authoredProvenance('scene', 'A', [0]) })).toBe('Scene');
+    expect(options.localization(request, { executionScene: 'B', generation: 0, occurrence: 1, provenance: authoredProvenance('macro', 'one', [0]) })).toBe('Macro');
+    expect(loadOwnedContent).toHaveBeenCalledWith({ A: scene }, { one: macro });
+    expect(loadOwnedContent.mock.calls[0][0].A).toBe(scene);
+    expect(loadOwnedContent.mock.calls[0][1].one).toBe(macro);
 });

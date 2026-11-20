@@ -114,6 +114,20 @@ describe('createNewProject', () => {
         expect(manifest.author).toBeUndefined();
     });
 
+    it('writes the tutorial scene and bundled WAV through the exclusive destination', async () => {
+        const result = await createNewProject({ author: '', directory: '/projects/tutorial', name: 'Studio', templateId: 'first-vn' });
+        expect(result).toMatchObject({ initialEntryPath: '/projects/tutorial/scenes/first_vn.zerith', templateId: 'first-vn' });
+        expect(JSON.parse(getWriteCallByPath('/projects/tutorial/game.json'))).toMatchObject({
+            scenes: { first_vn: '/scenes/first_vn.zerith' }, startScene: 'first_vn', title: 'Studio',
+        });
+        expect(getWriteCallByPath(result.initialEntryPath)).toContain('choice [id="focus"]:');
+        expect(serviceMocks.fsWriteBinaryFileExclusive).toHaveBeenCalledOnce();
+        const [path, wav] = serviceMocks.fsWriteBinaryFileExclusive.mock.calls[0];
+        expect(path).toBe('/projects/tutorial/assets/bgm/studio-loop.wav');
+        expect(new TextDecoder().decode(wav.slice(0, 4))).toBe('RIFF');
+        expect(wav).toHaveLength(76_844);
+    });
+
     it('scaffolds the classic VN starter template and patches manifest identity', async () => {
         const result = await createNewProject({
             author: 'Ada',

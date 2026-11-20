@@ -20,8 +20,11 @@
     "vite.config.ts",
     "LICENSE",
     "README.md",
+    "src/assets/button-art",
     "src/runtime/*.ts",
-    "src/runtime/*.css"
+    "src/runtime/*.css",
+    "scripts/export-paths.mjs",
+    "scripts/export-paths.d.mts"
   ],
   "publishConfig": {
     "access": "public",
@@ -41,7 +44,7 @@
   },
   "dependencies": {
     "fflate": "^0.8.3",
-    "vite": "^8.3.5",
+    "vite": "^8.3.8",
     "@zeffuro/zerith-core": "^0.1.0"
   },
   "devDependencies": {

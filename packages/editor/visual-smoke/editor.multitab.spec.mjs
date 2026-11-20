@@ -163,7 +163,7 @@ async function activateTab(page, entryPath) {
 
 async function editCode(page, text) {
     await expect(page.locator('.monaco-editor .view-lines')).toBeVisible();
-    const input = page.getByRole('textbox', { name: 'Editor content' });
+    const input = page.getByRole('textbox', { name: /^(?:JSON|Text): session\./u });
     await input.focus();
     await expect(input).toBeFocused();
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);

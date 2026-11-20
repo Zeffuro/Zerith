@@ -5,6 +5,8 @@ import type {
     ProjectValidationReport,
 } from '../../services/projectValidationReport';
 
+import { buildProjectValidationRouteRows } from './projectValidationRouteRows';
+
 export type ProjectValidationPanelAction = {
     kind: 'localization';
     label: string;
@@ -17,7 +19,7 @@ export type ProjectValidationPanelAction = {
 
 export type ProjectValidationPanelRow = {
     actions?: ProjectValidationPanelAction[];
-    category: 'Backlog' | 'Graph' | 'Localization';
+    category: 'Backlog' | 'Graph' | 'Localization' | 'Story routes' | 'Voice matching';
     detail: string;
     id: string;
     severity: 'error' | 'warning';
@@ -27,8 +29,8 @@ export type ProjectValidationPanelRow = {
 
 export type ProjectValidationPanelSource = {
     filePath: string;
-    jsonPath?: string[];
-    path?: number[];
+    jsonPath?: (number | string)[];
+    path?: (number | string)[];
 };
 
 export type ProjectValidationPanelSummary = {
@@ -47,6 +49,8 @@ export function buildProjectValidationPanelRows(report: ProjectValidationReport)
         ...buildGraphRows(report),
         ...buildLocalizationRows(report),
         ...buildBacklogRows(report),
+        ...buildProjectValidationRouteRows(report),
+        ...buildVoiceMatchingRows(report),
     ];
 }
 
@@ -155,10 +159,11 @@ function buildLocalizationRows(report: ProjectValidationReport): ProjectValidati
             ...localeReport.missing.map((missing, index) => ({
                 actions: [localizationAction(localeReport.locale, missing.namespace, missing.lineId, 'missing')],
                 category: 'Localization' as const,
-                detail: `${missing.sceneName} @ ${formatCommandPath(missing.path)}`,
+                detail: `${missing.macroName === undefined ? missing.sceneName : `macro ${missing.macroName}`} @ ${formatCommandPath(missing.path)}`,
                 id: `locale-missing-${localeReport.locale}-${index}`,
                 severity: 'error' as const,
-                source: sourceFromScene(report, missing.sceneName, missing.path),
+                source: missing.macroName !== undefined && missing.sourceFile && missing.sourceJsonPath
+                    ? { filePath: missing.sourceFile, jsonPath: missing.sourceJsonPath } : sourceFromScene(report, missing.sceneName, missing.path),
                 title: `Missing ${localeReport.locale} text: ${missing.namespace ?? '*'}:${missing.lineId}`,
             })),
             ...localeReport.unused.map((unused, index) => ({
@@ -174,7 +179,26 @@ function buildLocalizationRows(report: ProjectValidationReport): ProjectValidati
     });
 }
 
-function formatCommandPath(path: number[] | undefined): string {
+function buildVoiceMatchingRows(report: ProjectValidationReport): ProjectValidationPanelRow[] {
+    const voice = report.voiceMatching;
+    if (!voice) return [];
+    if (voice.status === 'unavailable') return [{
+        category: 'Voice matching', detail: voice.reason, id: 'voice-unavailable', severity: 'warning', title: 'Automatic voice matching could not be checked',
+    }];
+    return voice.entries.map((entry, index) => {
+        const { unit } = entry;
+        const scene = unit.kind === 'scene' ? report.scenes.find(value => value.sceneName === unit.name) : undefined;
+        const filePath = unit.kind === 'macro' ? voice.macroFile : scene?.path;
+        const base = unit.kind === 'macro' ? (filePath ? [unit.name] : ['macros', unit.name])
+            : (scene?.commandJsonPath ?? (filePath ? [] : ['scenes', unit.name]));
+        const title = entry.status === 'collision' ? 'Ambiguous voice file match' : (entry.status === 'missing' ? 'No matching recording' : 'Line cannot be matched to a voice file');
+        const path = 'candidate' in entry ? ` · ${entry.candidate}` : '';
+        return { category: 'Voice matching', detail: `${unit.name} @ ${entry.path.join('.')}${path}`, id: `voice-${index}`, severity: 'warning',
+            source: { filePath: filePath ?? report.manifestPath, jsonPath: [...base, ...entry.path] }, title };
+    });
+}
+
+function formatCommandPath(path: (number | string)[] | undefined): string {
     return path && path.length > 0 ? path.join('.') : 'scene';
 }
 
@@ -235,7 +259,7 @@ function sourceFromLocaleReport(
 function sourceFromScene(
     report: ProjectValidationReport,
     sceneName: string,
-    path?: number[],
+    path?: (number | string)[],
 ): ProjectValidationPanelSource {
     const scene = report.scenes.find((entry) => entry.sceneName === sceneName);
     if (!scene?.path) {

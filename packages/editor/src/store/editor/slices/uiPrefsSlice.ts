@@ -55,13 +55,14 @@ export function createUiPrefsSlice(set: EditorSet): UiPrefsSlice {
         lastManualSaveAt: 0,
         markManualSave: () => set({ lastManualSaveAt: Date.now() }),
         newProjectModalGeneration: 0,
+        newProjectTemplateId: 'blank',
         openCommandPalette: () => set({ isCommandPaletteOpen: true }),
         openExportGameModal: () => set({ isExportGameModalOpen: true }),
         openGlobalSearchPopup: (globalSearchLaunchMode = 'find') =>
             set((state) => state.isSettingsModalOpen ? {} : { globalSearchLaunchMode, isGlobalSearchPopupOpen: true }),
         openGlobalSearchReplacePopup: () =>
             set((state) => state.isSettingsModalOpen ? {} : { globalSearchLaunchMode: 'replace', isGlobalSearchPopupOpen: true }),
-        openNewProjectModal: () => set(state => ({ isNewProjectModalOpen: true, newProjectModalGeneration: state.newProjectModalGeneration + 1 })),
+        openNewProjectModal: (newProjectTemplateId = 'blank') => set(state => ({ isNewProjectModalOpen: true, newProjectModalGeneration: state.newProjectModalGeneration + 1, newProjectTemplateId })),
         openReleaseNotesModal: () => set({ isReleaseNotesModalOpen: true }),
         openSettingsModal: () => set({ isGlobalSearchPopupOpen: false, isSettingsModalOpen: true }),
         previewLocale: undefined,
@@ -99,7 +100,7 @@ export function createUiPrefsSlice(set: EditorSet): UiPrefsSlice {
             getSettingsSnapshot().setIsMuted(nextIsMuted);
             return { isMuted: nextIsMuted };
         }),
-        toggleNewProjectModal: () => set((state) => ({ isNewProjectModalOpen: !state.isNewProjectModalOpen, newProjectModalGeneration: state.newProjectModalGeneration + 1 })),
+        toggleNewProjectModal: () => set((state) => ({ isNewProjectModalOpen: !state.isNewProjectModalOpen, newProjectModalGeneration: state.newProjectModalGeneration + 1, newProjectTemplateId: 'blank' })),
         toggleReleaseNotesModal: () => set((state) => ({ isReleaseNotesModalOpen: !state.isReleaseNotesModalOpen })),
         toggleSettingsModal: () => set((state) => ({ isSettingsModalOpen: !state.isSettingsModalOpen })),
         uiScale,

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useId, useRef } from 'react';
 
 import { useBackdropDismissal } from '../hooks/useBackdropDismissal';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
@@ -27,16 +27,7 @@ export function ConfirmDialog({ cancelText = 'Cancel', confirmText = 'Confirm', 
     const titleId = useId();
     const messageId = useId();
 
-    useEffect(() => {
-        if (!open) return;
-        const onKey = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') onCancel();
-            if (event.key === 'Enter') onConfirm();
-        };
-        globalThis.addEventListener('keydown', onKey);
-        return () => globalThis.removeEventListener('keydown', onKey);
-    },[open, onCancel, onConfirm]);
-    useDialogFocusTrap({ active: open, containerReference: dialogReference });
+    useDialogFocusTrap({ active: open, containerReference: dialogReference, initialFocusSelector: '[data-cancel-dialog]', onEscape: onCancel });
     const backdropDismissal = useBackdropDismissal(onCancel);
 
     if (!open) return;
@@ -92,7 +83,7 @@ export function ConfirmDialog({ cancelText = 'Cancel', confirmText = 'Confirm', 
                             {extraActionText}
                         </button>
                     ) : undefined}
-                    <button onClick={onCancel} style={{ ...styles.buttonBase(uiScale) }} type="button">{cancelText}</button>
+                    <button data-cancel-dialog onClick={onCancel} style={{ ...styles.buttonBase(uiScale) }} type="button">{cancelText}</button>
                     <button onClick={onConfirm} style={{ ...styles.buttonBase(uiScale), background: danger ? t.accent.red : t.accent.primary, border: 'none', color: '#fff' }} type="button">
                         {confirmText}
                     </button>

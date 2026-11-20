@@ -1,6 +1,7 @@
 export interface DialogueVoiceAttachment {
     assetUrl: string;
     cue?: string;
+    onAdvance?: 'continue' | 'stop';
     volume?: number;
 }
 

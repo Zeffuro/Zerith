@@ -252,10 +252,20 @@ describe('createUiPrefsSlice', () => {
 
         const opened = set.mock.calls[0][0](slice);
         const closed = set.mock.calls[1][0]({ ...slice, ...opened });
-        expect(opened).toEqual({ isNewProjectModalOpen: true, newProjectModalGeneration: 1 });
+        expect(opened).toEqual({ isNewProjectModalOpen: true, newProjectModalGeneration: 1, newProjectTemplateId: 'blank' });
         expect(closed).toEqual({ isNewProjectModalOpen: false, newProjectModalGeneration: 2 });
         slice.openNewProjectModal();
         expect(set.mock.calls[2][0]({ ...slice, ...closed }).newProjectModalGeneration).toBe(3);
+    });
+
+    it('preselects the tutorial only when requested by the guide', () => {
+        const set = vi.fn<(update: (state: UiPrefsSlice) => Partial<UiPrefsSlice>) => void>();
+        const slice = createUiPrefsSlice(set as never);
+        slice.openNewProjectModal('first-vn');
+        const tutorial = set.mock.calls[0][0](slice);
+        expect(tutorial.newProjectTemplateId).toBe('first-vn');
+        slice.openNewProjectModal();
+        expect(set.mock.calls[1][0]({ ...slice, ...tutorial }).newProjectTemplateId).toBe('blank');
     });
 
     it('opens and closes release notes modal through direct actions', () => {

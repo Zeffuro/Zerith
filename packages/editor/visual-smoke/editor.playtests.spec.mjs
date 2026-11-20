@@ -5,6 +5,63 @@ import { dock, mountFixture, openFixture, previewState, readFixture, replaceJson
 
 test.beforeEach(async ({ page }) => { await setup(page); });
 
+test('checks an actual save and load after a recorded choice without using preview or game saves', async ({ page }) => {
+    const files = await readFixture('classic-vn-starter');
+    const dialogue = name => [{ instant: true, lineId: name, speaker: '', text: name, type: 'dialogue' }];
+    replaceJson(files, 'game.json', manifest => ({ ...manifest, macros: {}, scenes: {
+        ending: dialogue('Selected ending'),
+        intro: '/scenes/intro.json',
+        other: dialogue('Other ending'),
+    }, startScene: 'intro' }));
+    replaceJson(files, 'scenes/intro.json', () => [{ options: [
+        { commands: [{ to: 'other', type: 'jump' }], label: 'Other route' },
+        { commands: [{ key: 'branch', type: 'set', value: 'ending' }, { to: 'ending', type: 'jump' }], label: 'Selected route' },
+    ], type: 'choice' }]);
+    const root = await mountFixture(page, files);
+    await openFixture(page, root);
+    await dock(page, 'preview');
+    await expect.poll(async () => (await previewState(page)).state !== undefined).toBe(true);
+    await dock(page, 'playtests');
+    const check = page.getByRole('button', { name: 'Check save and load', exact: true });
+    await expect(check).toBeEnabled();
+    await page.getByLabel('Playtest name').fill('Selected route check');
+    await page.getByLabel('Starting scene', { exact: true }).selectOption('intro');
+    await page.getByLabel('Playtest variables').fill('{"visited":2}');
+    await page.getByLabel('chapter_notebook', { exact: true }).check();
+    await page.getByText('Route recording and result checks', { exact: true }).click();
+    const choices = page.getByLabel('Recorded choices', { exact: true });
+    await choices.fill('[1]');
+    await page.evaluate(async () => {
+        const { useEngineBridgeStore } = await import('/src/store/useEngineBridgeStore.ts');
+        const engine = useEngineBridgeStore.getState().engine;
+        if (!engine) throw new Error('Preview is unavailable');
+        engine.stateManager.set('previewSentinel', 'keep');
+        globalThis.__routeCheckPreview = engine;
+        for (const key of ['zerith_save_1', 'zerith_global', 'zerith_read_progress', 'zerith:web:route-fixture:preferences']) {
+            localStorage.setItem(key, JSON.stringify({ original: key }));
+        }
+        globalThis.__routeCheckStorage = Object.fromEntries(Object.keys(localStorage).filter(key => key.startsWith('zerith')).map(key => [key, localStorage.getItem(key)]));
+    });
+
+    const status = page.locator('.zerith-playtests').getByRole('status');
+    await check.click();
+    await expect(status).toHaveText('Save and load passed at a dialogue in “ending”.', { timeout: 20_000 });
+    await expect(check).toBeEnabled();
+    await choices.fill('[99]');
+    await check.click();
+    await expect(status).toContainText('Recorded choice 1 has no option 99.', { timeout: 20_000 });
+    expect(await page.evaluate(async () => {
+        const { useEngineBridgeStore } = await import('/src/store/useEngineBridgeStore.ts');
+        const engine = useEngineBridgeStore.getState().engine;
+        return {
+            newSaveKeys: Object.keys(localStorage).filter(key => /^zerith_save_\d+$/u.test(key) && !Object.hasOwn(globalThis.__routeCheckStorage, key)),
+            samePreview: engine === globalThis.__routeCheckPreview,
+            sentinel: engine?.stateManager.state.previewSentinel,
+            storage: Object.entries(globalThis.__routeCheckStorage).every(([key, value]) => localStorage.getItem(key) === value),
+        };
+    })).toEqual({ newSaveKeys: [], samePreview: true, sentinel: 'keep', storage: true });
+});
+
 test('saves a route, reopens it after reload and replays its choice with initial state', async ({ page }, info) => {
     const root = await mountFixture(page, await readFixture('classic-vn-starter'));
     await openFixture(page, root);
@@ -36,7 +93,7 @@ test('saves a route, reopens it after reload and replays its choice with initial
     await page.getByRole('button', { name: 'Character route', exact: true }).click();
     await page.getByText('Route recording and result checks', { exact: true }).click();
     await page.getByLabel('Replay recorded choices', { exact: true }).check();
-    await page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Playtests' }).getByTitle('Maximize tab set').click();
+    await page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Playtests' }).getByRole('button', { name: 'Maximize tabset', exact: true }).click();
     await page.getByLabel('Playtest name').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(info.outputDir, 'playtest-library.png') });
     await page.getByRole('button', { name: 'Launch playtest', exact: true }).click();

@@ -1,6 +1,6 @@
 import type { ProjectState } from '../store/project/types';
 
-type ExportProjectState = Pick<ProjectState, 'dirtyFiles' | 'projectGeneration' | 'projectPath' | 'saveAllDirtyFiles'>;
+type ExportProjectState = { sceneDocuments?: ProjectState['sceneDocuments'] } & Pick<ProjectState, 'dirtyFiles' | 'projectGeneration' | 'projectPath' | 'saveAllDirtyFiles'>;
 
 export async function saveProjectBeforeExport(projectPath: string, getState: () => ExportProjectState): Promise<void> {
     const initial = getState();
@@ -18,5 +18,15 @@ export async function saveProjectBeforeExport(projectPath: string, getState: () 
     }
     if (current.dirtyFiles.size > 0) {
         throw new Error('Some edits changed while saving. Save them before exporting.');
+    }
+    if (Object.keys(current.sceneDocuments ?? {}).length > 0) {
+        const { flushProjectSceneDocuments } = await import('./sceneDocuments/compilation');
+        const { currentSceneDocumentErrors } = await import('./sceneDocuments/authority');
+        flushProjectSceneDocuments('export');
+        const settled = getState();
+        if (settled.projectPath !== projectPath || settled.projectGeneration !== generation) throw new Error('The project changed while validating. Start export again.');
+        if (settled.dirtyFiles.size > 0) throw new Error('Some edits changed while validating. Save them before exporting.');
+        const sourceErrors = currentSceneDocumentErrors();
+        if (sourceErrors.length > 0) throw new Error(sourceErrors.join('\n'));
     }
 }

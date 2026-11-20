@@ -73,7 +73,7 @@ export function filterRowStyle(uiScale: number): CSSProperties {
         alignItems: 'center',
         display: 'grid',
         gap: `${6 * uiScale}px`,
-        gridTemplateColumns: 'auto repeat(3, minmax(120px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
     };
 }
 
@@ -200,6 +200,7 @@ export function sourceTextStyle(uiScale: number): CSSProperties {
         fontSize: `${11 * uiScale}px`,
         overflowWrap: 'anywhere',
         padding: `${6 * uiScale}px ${8 * uiScale}px`,
+        whiteSpace: 'pre-wrap',
     };
 }
 
@@ -255,7 +256,7 @@ export function SummaryChip({
     label: string;
     tone?: 'bad' | 'good' | 'warn';
     uiScale: number;
-    value: number;
+    value: number | string;
 }) {
     const color = summaryToneColor(tone);
 

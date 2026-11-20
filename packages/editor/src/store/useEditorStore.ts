@@ -11,6 +11,7 @@ import { createOperationStatusSlice } from './editor/slices/operationStatusSlice
 import { createPlaybackQuickCommandsSlice } from './editor/slices/playbackQuickCommandsSlice';
 import { createSelectionSlice } from './editor/slices/selectionSlice';
 import { createUiPrefsSlice } from './editor/slices/uiPrefsSlice';
+import { registerProjectionSelectionReset } from './script/projectionSelectionBridge';
 
 
 
@@ -31,3 +32,10 @@ export const useEditorStore = create<EditorState>()(
         }
     )
 );
+
+registerProjectionSelectionReset(() => {
+    const state = useEditorStore.getState();
+    if (state.selectedNodePaths.length > 0 || state.selectionAnchorPath || state.pendingDeleteRequest) {
+        useEditorStore.setState({ pendingDeleteRequest: undefined, selectedNodePaths: [], selectionAnchorPath: undefined });
+    }
+});

@@ -47,12 +47,23 @@ export async function executeProjectValidationCommand(
 
 export function formatProjectValidationReport(report: ProjectValidationReport): string {
     const summary = summarizeProjectValidationReport(report);
+    const { reachability } = report;
     const lines = [
         `Project validation: ${summary.hasIssues ? 'issues found' : 'clean'}`,
         `Scenes: ${report.scenes.length}; graph issues: ${summary.graphIssues}; reachable: ${report.graph.reachableScenes.length}; unreachable: ${report.graph.unreachableScenes.length}`,
         `Localization: ${report.localization.referenceCount} references; missing: ${summary.missingLocaleEntries}; unused: ${summary.unusedLocaleEntries}; invalid bundles: ${summary.invalidLocaleBundles}`,
         `Backlog: ${report.backlog.visibleCount} visible lines; hidden: ${report.backlog.hiddenCount}; voiced: ${report.backlog.voicedCount}; missing line IDs: ${report.backlog.missingLineIds.length}; duplicate line IDs: ${report.backlog.duplicateLineIds.length}`,
     ];
+
+    if (reachability.status === 'unavailable') lines.push(`Story routes from “${reachability.startScene}” unavailable. ${reachability.reason}`);
+    else {
+        const { traversal } = reachability;
+        const status = traversal.complete && reachability.assetCoverage === 'checked' ? 'built-in routes checked' : 'coverage incomplete';
+        const reached = traversal.choices.filter(choice => choice.coverage === 'reached').length;
+        lines.push(`Story routes from “${traversal.startScene}” · ${reached} of ${traversal.choices.length} choices reached · ${status}`);
+    }
+    if (report.voiceMatching?.status === 'ready') lines.push(`Automatic voice matching · ${report.voiceMatching.entries.length} unmatched or ambiguous lines`);
+    if (report.voiceMatching?.status === 'unavailable') lines.push(`Automatic voice matching could not be checked. ${report.voiceMatching.reason}`);
 
     for (const issue of report.graph.issues.slice(0, 8)) {
         lines.push(`- Graph ${issue.code}: ${issue.message}`);
@@ -65,7 +76,7 @@ export function formatProjectValidationReport(report: ProjectValidationReport): 
         }
 
         for (const missing of localeReport.missing.slice(0, 6)) {
-            lines.push(`- Locale ${localeReport.locale} missing ${missing.namespace ?? '*'}:${missing.lineId} (${missing.sceneName} @ ${missing.path.join('.')})`);
+            lines.push(`- Locale ${localeReport.locale} missing ${missing.namespace ?? '*'}:${missing.lineId} (${missing.macroName === undefined ? missing.sceneName : `macro ${missing.macroName}`} @ ${missing.path.join('.')})`);
         }
 
         for (const unused of localeReport.unused.slice(0, 4)) {
@@ -104,7 +115,13 @@ function summarizeProjectValidationReport(report: ProjectValidationReport): {
         .filter((localeReport) => localeReport.status === 'invalid')
         .length;
     const graphIssues = report.graph.issues.length;
-    const hasIssues = graphIssues > 0
+    const { reachability } = report;
+    const hasRouteIssues = reachability.status === 'unavailable' || !reachability.traversal.complete || reachability.assetCoverage === 'incomplete'
+        || reachability.issues.length > 0 || reachability.traversal.brokenReferences.length > 0
+        || reachability.traversal.choices.some(choice => choice.coverage === 'unreachable')
+        || reachability.traversal.labels.some(label => label.coverage === 'unreachable');
+    const hasVoiceIssues = report.voiceMatching?.status === 'unavailable' || (report.voiceMatching?.entries.length ?? 0) > 0;
+    const hasIssues = hasRouteIssues || hasVoiceIssues || graphIssues > 0
         || missingLocaleEntries > 0
         || unusedLocaleEntries > 0
         || invalidLocaleBundles > 0

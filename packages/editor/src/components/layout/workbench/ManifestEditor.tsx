@@ -1,12 +1,14 @@
+import { VoiceMatchingSchema } from '@zeffuro/zerith-core/schemas';
 import { useMemo, useState } from 'react';
 
-import { saveWorkbenchTextFile as fsWriteTextFile } from '../../../services/saveWorkbenchFile';
+import { saveProjectDataFile } from '../../../services/saveProjectDataFile';
 import { useProjectStore } from '../../../store/storeBootstrap';
 import { useReferenceStore } from '../../../store/useReferenceStore';
 import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 import { editorTheme as t } from '../../../theme/editorTheme';
 import { DOCK_PANELS } from '../dock/dockPanelIds';
 import { Field, isRecord, sharedStyles } from './EditorSharedUI';
+import './ManifestEditor.css';
 
 type ActiveTab = ReturnType<typeof useWorkbenchStore.getState>['tabs'][number] | undefined;
 
@@ -28,7 +30,6 @@ const SECTION_LABELS: Record<SettingsSection, string> = {
 export function ManifestEditor({ uiScale }: { uiScale: number }) {
     const activeTab = useWorkbenchStore((state) => state.activeTab());
     const updateTabContent = useWorkbenchStore((state) => state.updateTabContent);
-    const clearFileDirty = useProjectStore((state) => state.clearFileDirty);
 
     const [activeSection, setActiveSection] = useState<SettingsSection>('general');
     const [runtimeError, setRuntimeError] = useState<string>();
@@ -41,6 +42,8 @@ export function ManifestEditor({ uiScale }: { uiScale: number }) {
     const parsedTab = useMemo(() => parseActiveTab(activeTab), [activeTab]);
     const tabId = activeTab?.id;
     const manifest = parsedTab.manifest;
+    const voiceMatchingEnabled = Object.hasOwn(manifest, 'voiceMatching');
+    const voiceMatching = readRecord(manifest.voiceMatching);
 
     const sceneEntries = useMemo(() => getSceneEntries(manifest), [manifest]);
     const discoveredVariableEntries = useMemo(
@@ -70,6 +73,17 @@ export function ManifestEditor({ uiScale }: { uiScale: number }) {
             writeOptionalString(next, key, value);
             return next;
         });
+    };
+
+    const setVoiceMatching = (enabled: boolean) => updateManifest(current => {
+        const next = { ...current };
+        if (enabled) next.voiceMatching = { directory: 'assets/voice', extension: 'wav' };
+        else delete next.voiceMatching;
+        return next;
+    });
+
+    const setVoiceMatchingField = (key: 'directory' | 'extension', value: string) => {
+        updateManifest(current => ({ ...current, voiceMatching: { ...readRecord(current.voiceMatching), [key]: value } }));
     };
 
     const setSceneEntry = (sceneKey: string, nextKey: string, nextPath: string) => {
@@ -108,26 +122,31 @@ export function ManifestEditor({ uiScale }: { uiScale: number }) {
 
     const apply = async () => {
         if (!activeTab || activeTab.kind !== 'manifest') return;
+        const generation = useProjectStore.getState().projectGeneration;
+        const isCurrent = () => generation === useProjectStore.getState().projectGeneration
+            && useWorkbenchStore.getState().activeTabId === activeTab.id;
         try {
-            const nextText = activeTab.textContent ?? '{}';
-            await fsWriteTextFile(activeTab.path, nextText);
-            updateTabContent(activeTab.id, nextText, { markDirty: false });
-            clearFileDirty(activeTab.path);
+            if (voiceMatchingEnabled && !VoiceMatchingSchema.safeParse(manifest.voiceMatching).success) {
+                throw new Error('Enter a project-relative voice folder and an audio extension without the dot.');
+            }
+            const saved = await saveProjectDataFile(useProjectStore.getState, activeTab);
+            if (!isCurrent()) return;
+            if (!saved) throw new Error('Earlier revision saved. Newer edits remain unsaved.');
             setStatus('Saved project settings.');
             setRuntimeError(undefined);
         } catch (caughtError: unknown) {
-            setRuntimeError(caughtError instanceof Error ? caughtError.message : 'Failed to apply manifest changes');
+            if (isCurrent()) setRuntimeError(caughtError instanceof Error ? caughtError.message : 'Failed to apply manifest changes');
         }
     };
 
     const message = runtimeError ?? parsedTab.error ?? status;
 
     return (
-        <div style={{ display: 'grid', gap: `${10 * uiScale}px`, gridTemplateRows: '1fr auto', height: '100%', padding: `${10 * uiScale}px` }}>
-            <div style={{ display: 'grid', gap: `${10 * uiScale}px`, gridTemplateColumns: '220px 1fr', minHeight: 0 }}>
+        <div className="manifest-editor" style={{ display: 'grid', gap: `${10 * uiScale}px`, gridTemplateRows: 'minmax(0, 1fr) auto', height: '100%', padding: `${10 * uiScale}px` }}>
+            <div className="manifest-editor-layout" style={{ display: 'grid', gap: `${10 * uiScale}px` }}>
                 <div style={sharedStyles.panel(uiScale)}>
                     <div style={{ color: t.text.muted, fontSize: `${12 * uiScale}px`, marginBottom: `${8 * uiScale}px` }}>Project Settings</div>
-                    <div style={{ display: 'grid', gap: `${6 * uiScale}px` }}>
+                    <div className="manifest-editor-sections" style={{ display: 'grid', gap: `${6 * uiScale}px` }}>
                         {(Object.keys(SECTION_LABELS) as SettingsSection[]).map((section) => (
                             <button
                                 key={section}
@@ -191,6 +210,21 @@ export function ManifestEditor({ uiScale }: { uiScale: number }) {
                             <Field label="Macros Path">
                                 <input onChange={(event) => setManifestStringField('macros', event.target.value)} style={sharedStyles.input(uiScale)} value={readString(manifest.macros)} />
                             </Field>
+                            <fieldset style={{ border: `1px solid ${t.border.subtle}`, display: 'grid', gap: 8 * uiScale, minWidth: 0 }}>
+                                <legend>Automatic voice matching</legend>
+                                <label><input checked={voiceMatchingEnabled} onChange={event => setVoiceMatching(event.target.checked)} type="checkbox" /> Match voice files by line ID</label>
+                                {voiceMatchingEnabled && <>
+                                    <Field label="Voice folder">
+                                        <input onChange={event => setVoiceMatchingField('directory', event.target.value)} style={sharedStyles.input(uiScale)} value={readString(voiceMatching.directory)} />
+                                    </Field>
+                                    <Field label="Audio extension">
+                                        <input onChange={event => setVoiceMatchingField('extension', event.target.value)} style={sharedStyles.input(uiScale)} value={readString(voiceMatching.extension)} />
+                                    </Field>
+                                    <div style={{ color: t.text.muted, fontSize: 12 * uiScale, overflowWrap: 'anywhere' }}>
+                                        Put each recording in its scene or macro namespace folder, for example <code>{readString(voiceMatching.directory)}/scene.intro/intro.001.{readString(voiceMatching.extension)}</code>.
+                                    </div>
+                                </>}
+                            </fieldset>
                         </div>
                     )}
 

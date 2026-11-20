@@ -30,7 +30,7 @@ describe('SfxHandler', () => {
         await handler.execute({ assetUrl: 'assets/sfx/hit.wav', type: 'sfx', volume: 0.6 });
 
         expect(resolveMock).toHaveBeenCalledWith('assets/sfx/hit.wav');
-        expect(playSfxMock).toHaveBeenCalledWith('resolved:assets/sfx/hit.wav', 0.6);
+        expect(playSfxMock).toHaveBeenCalledWith('resolved:assets/sfx/hit.wav', 0.6, { signal: expect.any(AbortSignal) as unknown, source: { kind: 'url', url: 'assets/sfx/hit.wav' } });
         expect(infoMock).toHaveBeenCalledWith('Played SFX: assets/sfx/hit.wav');
     });
 
@@ -64,8 +64,9 @@ describe('SfxHandler', () => {
                 },
                 source: 'resolved:assets/sfx/ui.wav',
             },
+            { signal: expect.any(AbortSignal) as unknown },
         );
-        expect(playCueMock).toHaveBeenCalledWith('assets/sfx/ui.sheet.json', 'click', { volume: 0.8 });
+        expect(playCueMock).toHaveBeenCalledWith('assets/sfx/ui.sheet.json', 'click', { signal: expect.any(AbortSignal) as unknown, source: { cue: 'click', kind: 'cue', sheet: 'assets/sfx/ui.sheet.json', source: 'assets/sfx/ui.wav' }, volume: 0.8 });
         expect(infoMock).toHaveBeenCalledWith('Played SFX cue: assets/sfx/ui.sheet.json:click');
     });
 
@@ -89,7 +90,7 @@ describe('SfxHandler', () => {
 
         expect(loadMock).toHaveBeenCalledWith('/assets/sfx/ui.sheet.json');
         expect(loadAudiosheetMock).toHaveBeenCalledTimes(1);
-        expect(playCueMock).toHaveBeenCalledWith('/assets/sfx/ui.sheet.json', 'click', { volume: 0.8 });
+        expect(playCueMock).toHaveBeenCalledWith('/assets/sfx/ui.sheet.json', 'click', { signal: expect.any(AbortSignal) as unknown, source: { cue: 'click', kind: 'cue', sheet: '/assets/sfx/ui.sheet.json', source: '/assets/sfx/ui.wav' }, volume: 0.8 });
     });
 
     it('logs an error when cue lookup fails and does not play fallback audio', async () => {

@@ -39,7 +39,7 @@ async function placementFixture(page, maximizePreview = true, staticText = false
         const { useEngineBridgeStore } = await import('/src/store/useEngineBridgeStore.ts');
         return useEngineBridgeStore.getState().engine?.display.getLayer('sprites').children.filter(child => child.label.startsWith('zerith-sprite:')).length;
     })).toBe(2);
-    const maximize = page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Preview' }).getByTitle('Maximize tab set');
+    const maximize = page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Preview' }).getByRole('button', { name: 'Maximize tabset', exact: true });
     if (maximizePreview && await maximize.count()) await maximize.click();
     await page.getByRole('button', { name: 'Place characters', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Place aria', exact: true })).toBeVisible();

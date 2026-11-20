@@ -1,0 +1,40 @@
+{
+    "$schema": "zerith/engine-config",
+    "schemaVersion": 2,
+    "accessibility": {
+        "captions": true,
+        "textScale": 1.05,
+        "typewriterSpeedMultiplier": 1.65
+    },
+    "audio": {
+        "bgmVolume": 0.4,
+        "defaultBlipUrl": null
+    },
+    "display": {
+        "backgroundColor": 1117722,
+        "height": 720,
+        "scaleMode": "fit",
+        "width": 1280
+    },
+    "player": {
+        "accentColor": "#ffd19b",
+        "background": "assets/bg/cafe-night.webp",
+        "backgroundOpacity": 0.72,
+        "buttonColor": "#34283b",
+        "menuFont": "serif",
+        "panelColor": "#1e1725",
+        "panelOpacity": 0.94,
+        "subtitle": "The lights are out. The key is still warm.",
+        "textColor": "#fff4e5"
+    },
+    "theme": {
+        "accentColor": 16765339,
+        "borderColor": 10057798,
+        "borderWidth": 2,
+        "boxAlpha": 0.95,
+        "boxColor": 1972005,
+        "fontFamily": "Georgia",
+        "fontSize": 30,
+        "hoverColor": 5190745
+    }
+}

@@ -39,11 +39,13 @@ export const DefaultDisplayConfig: DisplayConfig = {
 export class DisplayManager {
     public canvas: HTMLCanvasElement | undefined;
     public get height(): number { return this.config.height; }
+    public get viewportScale(): number { return this.cssScale; }
     public get width(): number { return this.config.width; }
     private readonly app: OwnedApplication;
     private boundApplyScale: (() => void) | undefined;
 
     private config: DisplayConfig;
+    private cssScale = 1;
     private destroyed = false;
     private initialized = false;
     private readonly layerDefinitions = new Map<string, number>();
@@ -51,6 +53,7 @@ export class DisplayManager {
     private readonly renderSuspensions = new Set<symbol>();
 
     private resizeObserver: ResizeObserver | undefined;
+    private readonly viewportListeners = new Set<() => void>();
 
     constructor(config: Partial<DisplayConfig> = {}) {
         this.app = new OwnedApplication();
@@ -106,6 +109,7 @@ export class DisplayManager {
         this.destroyed = true;
         this.initialized = false;
         this.renderSuspensions.clear();
+        this.viewportListeners.clear();
         if (this.boundApplyScale) {
             window.removeEventListener('resize', this.boundApplyScale);
         }
@@ -174,12 +178,18 @@ export class DisplayManager {
         if (this.initialized && !this.destroyed) this.app.render();
     }
 
+    public subscribeViewport(listener: () => void): () => void {
+        this.viewportListeners.add(listener);
+        return () => { this.viewportListeners.delete(listener); };
+    }
+
     private applyScale() {
         if (!this.canvas) return;
 
         const parent = this.canvas.parentElement || document.body;
         const parentW = parent.clientWidth;
         const parentH = parent.clientHeight;
+        if (parentW <= 0 || parentH <= 0) return;
 
         const gameAspect = this.config.width / this.config.height;
         const parentAspect = parentW / parentH;
@@ -227,6 +237,12 @@ export class DisplayManager {
         this.canvas.style.position = 'absolute';
         this.canvas.style.left = `${(parentW - cssWidth) / 2}px`;
         this.canvas.style.top = `${(parentH - cssHeight) / 2}px`;
+
+        const cssScale = Math.min(cssWidth / this.config.width, cssHeight / this.config.height);
+        if (cssScale !== this.cssScale) {
+            this.cssScale = cssScale;
+            for (const listener of this.viewportListeners) listener();
+        }
     }
 
     private configureLayers(configuredLayers: DisplayLayerDefinition[] | undefined): void {

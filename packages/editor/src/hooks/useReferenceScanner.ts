@@ -20,7 +20,7 @@ export function useReferenceScanner() {
             timeout = globalThis.setTimeout(() => {
                 void refreshReferenceScannerState(isCurrent, error => {
                     executeConsoleMessageAction('editor', 'error', 'Reference scan failed:', String(error));
-                }).catch(() => {});
+                }, 'automatic').catch(() => {});
             }, 500);
         };
         const unsubscribe = useProjectStore.subscribe((current, previous) => {

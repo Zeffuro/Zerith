@@ -1,0 +1,69 @@
+plugins {
+    id 'com.android.application' version '8.9.3'
+}
+
+def gameAssets = rootProject.file(providers.gradleProperty('gameAssetsDir')
+    .getOrElse('../../../dist/the-last-table'))
+def localAcceptanceSigning = providers.gradleProperty('localAcceptanceSigning').getOrElse('false') == 'true'
+def prototypeVersionCode = providers.gradleProperty('prototypeVersionCode').getOrElse('2').toInteger()
+def prototypeMinSdk = providers.gradleProperty('prototypeMinSdk').getOrElse('23').toInteger()
+
+if (localAcceptanceSigning && prototypeVersionCode <= 2) {
+    throw new GradleException('Set -PprototypeVersionCode to a version code greater than 2 for local release acceptance.')
+}
+if (prototypeMinSdk < 23 || prototypeMinSdk > 35) {
+    throw new GradleException('Set -PprototypeMinSdk between 23 and 35.')
+}
+
+android {
+    namespace 'io.github.zeffuro.lasttable.prototype'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.zeffuro.lasttable.prototype'
+        minSdk prototypeMinSdk
+        targetSdk 35
+        versionCode prototypeVersionCode
+        versionName '0.2.0'
+    }
+
+    buildTypes {
+        release {
+            debuggable false
+            if (localAcceptanceSigning) {
+                signingConfig signingConfigs.debug
+            }
+        }
+    }
+
+    sourceSets.main.assets.setSrcDirs([gameAssets])
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
+
+def verifyGameAssets = tasks.register('verifyGameAssets') {
+    doLast {
+        def required = ['index.html', 'game.json', 'engine.config.json', 'zerith.content.json']
+        def missing = required.findAll { !new File(gameAssets, it).isFile() }
+        if (!missing.isEmpty()) {
+            throw new GradleException("Expected the extracted HTML5 export in ${gameAssets}. " +
+                "Missing ${missing.join(', ')}. Set -PgameAssetsDir to the export directory.")
+        }
+        def json = new groovy.json.JsonSlurper()
+        if (json.parse(new File(gameAssets, 'game.json')).id != 'the-last-table'
+                || json.parse(new File(gameAssets, 'engine.config.json')).player?.enabled == false) {
+            throw new GradleException('Use The Last Table export with its Player menu enabled.')
+        }
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn verifyGameAssets
+}

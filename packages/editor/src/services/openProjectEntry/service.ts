@@ -8,6 +8,8 @@ import {
 } from '../../utils/assetDescriptorUtilities';
 import { AUDIO_EXT, getExtension, IMG_EXT, TEXT_EXT } from '../../utils/assetTypes';
 import { fsReadTextFile } from '../fs';
+import { openWriterSceneDocument } from '../sceneDocuments/open';
+import { isWriterScenePath } from '../sceneDocuments/reader';
 import { openJsonEntry } from './jsonCoordinator';
 import { openAssetEntry, openAudiosheetEntry, openSpritesheetEntry, openTextEntry, openUnknownEntry } from './nonJsonHandlers';
 
@@ -26,6 +28,11 @@ export async function openProjectEntry(fullPath: string, entryName: string, opti
     const extension = getExtension(entryName);
 
     try {
+        if (isWriterScenePath(fullPath)) {
+            await openWriterSceneDocument(fullPath, options?.forceView, undefined, options?.jsonSelectionPath);
+            focusMainEditorFor('scriptLike');
+            return;
+        }
         if (isSheetDescriptor(entryName)) {
             const contents = await fsReadTextFile(fullPath);
             const detectedType = detectDescriptorType(JSON.parse(contents));

@@ -1,4 +1,11 @@
 {
+    "graph": {
+        "entry": "ending.start",
+        "exits": [],
+        "nodes": [
+            "ending.start"
+        ]
+    },
     "$schema": "zerith/scene",
     "commands": [
         {
@@ -63,13 +70,6 @@
             "type": "dialogue"
         }
     ],
-    "graph": {
-        "entry": "ending.start",
-        "exits": [],
-        "nodes": [
-            "ending.start"
-        ]
-    },
     "id": "ending",
     "localeNamespace": "scene.ending",
     "schemaVersion": 2

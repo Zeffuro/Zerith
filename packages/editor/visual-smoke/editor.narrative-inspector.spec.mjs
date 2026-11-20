@@ -1,0 +1,50 @@
+import { expect } from '@playwright/test';
+
+import { dock, mountFixture, openFixture, readFixture, replaceJson, setup, test } from './authoringHelpers.mjs';
+
+test('inspects exact writer and macro origins, variable changes and a copied diagnostic snapshot', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await setup(page);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const files = await readFixture('classic-vn-starter');
+    replaceJson(files, 'engine.config.json', config => ({ ...config, audio: { ...config.audio, defaultBlipUrl: null, muted: true } }));
+    replaceJson(files, 'game.json', manifest => ({ ...manifest, scenes: { intro: '/scenes/intro.zerith' }, startScene: 'intro', macros: '/macros.json' }));
+    const source = 'scene intro\nset score = 0\n: "Opening" [lineId="opening",instant=true]\nset score = 2\ncall inner\n';
+    files['scenes/intro.zerith'] = Buffer.from(source).toString('base64');
+    files['macros.json'] = Buffer.from(JSON.stringify({ inner: [{ instant: true, lineId: 'inside', speaker: '', text: 'Inside macro', type: 'dialogue' }] })).toString('base64');
+    const root = await mountFixture(page, files);
+    await openFixture(page, root);
+    await page.evaluate(async root => (await import('/src/services/openProjectEntry/index.ts')).openProjectEntry(`${root}/scenes/intro.zerith`, 'intro.zerith'), root);
+    await dock(page, 'preview');
+    await expect.poll(() => page.evaluate(async () => Boolean((await import('/src/store/useEngineBridgeStore.ts')).useEngineBridgeStore.getState().engine))).toBe(true);
+    await page.getByTitle('Play Preview', { exact: true }).click();
+    await dock(page, 'runtime_monitor');
+    await page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Runtime' }).getByRole('button', { name: 'Maximize tabset', exact: true }).click();
+    const inspector = page.getByRole('region', { name: 'Narrative inspector', exact: true });
+    await expect(inspector).toContainText('Line ID: opening');
+    await expect(inspector).toContainText('intro.zerith:3:');
+    await inspector.getByRole('button', { name: 'Reveal source', exact: true }).click();
+    await expect.poll(() => page.evaluate(async () => (await import('/src/store/useWorkbenchStore.ts')).useWorkbenchStore.getState().activeTab()?.jsonSelectionPath)).toEqual([1]);
+    await expect.poll(() => page.evaluate(async () => {
+        const resource = performance.getEntriesByType('resource').find(entry => /\/monaco-editor\.js(?:\?|$)/u.test(entry.name));
+        if (!resource) return [];
+        const api = await import(resource.name);
+        return api.editor.getEditors().filter(editor => editor.getModel()?.uri.scheme === 'zerith-source').map(editor => editor.getSelection()?.startLineNumber);
+    })).toContain(3);
+    await dock(page, 'runtime_monitor');
+    await page.evaluate(async () => (await import('/src/store/useEngineBridgeStore.ts')).useEngineBridgeStore.getState().engine.flow.playNext());
+    await expect(inspector).toContainText('Line ID: inside');
+    await expect(inspector).toContainText('Macro stack: inner');
+    await expect(inspector).toContainText('Origin: macro inner / 0');
+    await inspector.getByText(/Recent variable changes/u).click();
+    await expect(inspector).toContainText('score: 0 → 2');
+    await inspector.getByRole('button', { name: 'Copy diagnostic snapshot', exact: true }).click();
+    await expect(inspector.getByRole('status')).toContainText('Copied diagnostic snapshot.');
+    const report = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+    expect(report).toMatchObject({ type: 'zerith.debugSnapshot', version: 1, state: { score: 2 }, context: { provenance: { origin: { address: { unit: { kind: 'macro', name: 'inner' }, path: [0] } } } } });
+    expect(report.continuation.replay.command.text).toBe('Inside macro');
+    expect(report.trace.some(entry => entry.commandType === 'call')).toBe(true);
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(key => /zerith_save_\d+/u.test(key)))).toEqual([]);
+    expect(errors).toEqual([]);
+});

@@ -33,4 +33,10 @@ describe('HistoryPanel helpers', () => {
         expect(cleanHistoryPanelText('Line {speed:0}<i>one</i>.')).toBe('Line one.');
         expect(formatHistoryPanelTimestamp(Number.NaN)).toBe('');
     });
+
+    it('distinguishes new lines from lines read before this presentation', () => {
+        const entry = { readState: { lineId: 'line', namespace: 'intro', wasRead: false }, speaker: 'A', text: 'Line', timestamp: 0 };
+        expect(formatHistoryPanelEntry(entry).timestamp).toContain('New line');
+        expect(formatHistoryPanelEntry({ ...entry, readState: { ...entry.readState, wasRead: true } }).timestamp).toContain('Previously read');
+    });
 });

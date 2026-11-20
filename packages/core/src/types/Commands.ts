@@ -21,6 +21,8 @@ export const BuiltInCommandTypes = [
     'call',
     'sprite',
     'flash',
+    'camera',
+    'screen_text',
     'weather',
     'item',
 ] as const;

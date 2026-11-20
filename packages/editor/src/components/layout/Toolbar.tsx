@@ -1,4 +1,5 @@
-import { FolderOpen, Languages, MonitorDot, Pause, Play, Save, SkipForward, Square, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react';
+import { Focus, FolderOpen, Languages, MonitorDot, Pause, Play, Save, SkipForward, Square, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
 
 import { usePlaytestRunning } from '../../hooks/usePlaytestRunning';
 import { fsPickProjectManifest } from '../../services/fs';
@@ -10,6 +11,7 @@ import { useProjectStore } from '../../store/storeBootstrap';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { editorTheme as t } from '../../theme/editorTheme';
+import { GAME_PREVIEW_STAGE_ID } from '../gamePreviewAccessibility';
 import { openInitialProjectEntry as openInitialProjectEntryModel } from '../tools/commandPaletteModel';
 import { ThemeMenu } from './menus/ThemeMenu';
 
@@ -71,7 +73,23 @@ export function Toolbar() {
     const pad = `${6 * uiScale}px`;
     const iconSize = 16 * uiScale;
     const isRunning = playTrigger > stopTrigger || isPlaytestRunning;
+    const pauseReference = useRef<HTMLButtonElement>(null);
+    const resumeReference = useRef<HTMLButtonElement>(null);
+    const playReference = useRef<HTMLButtonElement>(null);
+    const focusAfterPlaybackChange = useRef<'pause' | 'resume' | undefined>(undefined);
+    useLayoutEffect(() => {
+        const request = focusAfterPlaybackChange.current;
+        if (!request || (isRunning && (request === 'resume') !== isPlaybackPaused)) return;
+        focusAfterPlaybackChange.current = undefined;
+        const previous = request === 'pause' ? resumeReference.current : pauseReference.current;
+        const next = isRunning ? (request === 'pause' ? pauseReference.current : resumeReference.current) : playReference.current;
+        if (document.activeElement === previous || document.activeElement === document.body) next?.focus();
+    }, [isPlaybackPaused, isRunning]);
     const toggleMute = () => setIsMuted(!isMuted);
+    const focusPreview = () => {
+        globalThis.dispatchEvent(new CustomEvent('zerith:dock-select', { detail: 'preview' }));
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(`#${GAME_PREVIEW_STAGE_ID}`)?.focus());
+    };
     const localeIds = Object.keys(locales).toSorted((left, right) => left.localeCompare(right));
     const manifestDefaultLocale = manifest?.localization?.defaultLocale;
     const selectedPreviewLocale = previewLocale
@@ -87,8 +105,9 @@ export function Toolbar() {
                 display: 'flex',
                 gap: `${6 * uiScale}px`,
                 height: '100%',
-                overflow: 'hidden',
+                overflowX: 'auto',
                 padding: `0 ${10 * uiScale}px`,
+                scrollbarWidth: 'none',
                 width: '100%',
             }}
         >
@@ -112,7 +131,7 @@ export function Toolbar() {
                 <ThemeMenu customThemes={customThemes} onSelect={setThemeKey} selectedKey={themeKey} uiScale={uiScale} />
             </div>
 
-            <div style={{ display: 'flex', gap: '4px', marginLeft: 'auto' }}>
+            <div aria-label="Preview controls" data-preview-toolbar role="group" style={{ display: 'flex', gap: '4px', marginLeft: 'auto' }}>
                 <label
                     style={{
                         alignItems: 'center',
@@ -124,8 +143,9 @@ export function Toolbar() {
                 >
                     <Languages color={t.text.muted} size={iconSize} />
                     <select
+                        aria-label="Preview locale"
                         disabled={localeIds.length === 0}
-                        onChange={(event) => setPreviewLocale(event.currentTarget.value || undefined)}
+                        onChange={(event) => setPreviewLocale(event.currentTarget.value)}
                         style={{
                             background: t.bg.input,
                             border: `1px solid ${t.border.input}`,
@@ -134,7 +154,6 @@ export function Toolbar() {
                             fontSize: `${12 * uiScale}px`,
                             maxWidth: `${120 * uiScale}px`,
                             minWidth: `${84 * uiScale}px`,
-                            outline: 'none',
                             padding: `${5 * uiScale}px ${6 * uiScale}px`,
                         }}
                         value={selectedPreviewLocale}
@@ -149,24 +168,35 @@ export function Toolbar() {
                     {isMuted ? <VolumeX color={t.accent.red} size={iconSize} /> : <Volume2 size={iconSize} />}
                 </button>
                 <button
+                    aria-label="Pause Preview"
                     className="toolbar-btn"
                     disabled={!isRunning || isPlaybackPaused}
-                    onClick={triggerPause}
+                    onClick={(event) => {
+                        if (event.currentTarget.matches(':focus-visible')) focusAfterPlaybackChange.current = 'resume';
+                        triggerPause();
+                    }}
+                    ref={pauseReference}
                     style={{ padding: pad }}
                     title="Pause Preview"
                 >
                     <Pause size={iconSize} />
                 </button>
                 <button
+                    aria-label="Resume Preview"
                     className="toolbar-btn"
                     disabled={!isRunning || !isPlaybackPaused}
-                    onClick={triggerResume}
+                    onClick={(event) => {
+                        if (event.currentTarget.matches(':focus-visible')) focusAfterPlaybackChange.current = 'pause';
+                        triggerResume();
+                    }}
+                    ref={resumeReference}
                     style={{ padding: pad }}
                     title="Resume Preview"
                 >
                     <Play size={iconSize} />
                 </button>
                 <button
+                    aria-label="Step Over"
                     className="toolbar-btn"
                     disabled={!isRunning || !isPlaybackPaused}
                     onClick={triggerStep}
@@ -175,11 +205,14 @@ export function Toolbar() {
                 >
                     <SkipForward size={iconSize} />
                 </button>
-                <button className="toolbar-btn danger" onClick={triggerStop} style={{ padding: pad }} title="Stop Preview">
+                <button aria-label="Stop Preview" className="toolbar-btn danger" onClick={triggerStop} style={{ padding: pad }} title="Stop Preview">
                     <Square fill="currentColor" size={iconSize} />
                 </button>
-                <button className="toolbar-btn primary" onClick={triggerPlay} style={{ padding: pad }} title="Play Preview">
+                <button aria-label="Play Preview" className="toolbar-btn primary" onClick={triggerPlay} ref={playReference} style={{ padding: pad }} title="Play Preview">
                     <Play fill="currentColor" size={iconSize} />
+                </button>
+                <button aria-controls={GAME_PREVIEW_STAGE_ID} aria-label="Focus Preview" className="toolbar-btn" onClick={focusPreview} style={{ padding: pad }} title="Focus Preview">
+                    <Focus size={iconSize} />
                 </button>
             </div>
 

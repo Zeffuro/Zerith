@@ -1,0 +1,27 @@
+{
+    "$schema": "zerith/locale",
+    "schemaVersion": 2,
+    "locale": "fr",
+    "namespaces": {
+        "scene.closing": {
+            "opening": "À dix heures, le café appartenait à ceux qui restaient pour empiler les chaises.",
+            "lyn.ready": "Prêt ?",
+            "lights": "Je croyais qu’on était juste venus éteindre les lumières.",
+            "book": "C’est le cas. J’essaie de décider quoi faire du carnet bleu.",
+            "pages": "Les coins de la couverture s’étaient ramollis. À l’intérieur, il y avait des recettes, des numéros de téléphone et un plan dessiné pour quelqu’un qui s’était perdu sous la pluie.",
+            "take-it": "Tu pourrais l’emporter. C’est toi qui l’as mis là.",
+            "belongs": "J’ai posé un carnet vide. Le reste appartient à tous ceux qui y ont écrit.",
+            "leave.label": "Le laisser sur la dernière table",
+            "leave.tomorrow": "Demain, quelqu’un le trouvera avant même de voir le menu.",
+            "leave.table": "La nouvelle propriétaire m’a dit qu’elle gardait cette table. C’est la seule qui ne soit pas bancale.",
+            "leave.page": "Lyn posa le carnet à côté du sucrier, ouvert à la première page blanche.",
+            "station.label": "L’emporter à la gare",
+            "station.train": "On peut attraper le dernier train si on part maintenant.",
+            "station.shelf": "Il y a une étagère près du guichet. J’y laissais mes livres de poche.",
+            "station.map": "Lyn glissa le carnet sous son bras. Un coin du plan dépassait d’entre deux pages, comme un billet.",
+            "john.ready": "Prête ?",
+            "listen": "Attends un peu. Je veux me rappeler le silence quand le frigo s’arrête.",
+            "close": "Dehors, John tint la porte pendant que Lyn tournait la clé. Aucun des deux ne bougea avant d’entendre le déclic de la serrure."
+        }
+    }
+}

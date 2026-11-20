@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SpritesheetManager } from '../SpritesheetManager';
 
+const identityTexture = (url: string) => url;
+const sameProfile = () => 'same';
+
 class FakeImage extends EventTarget {
     public crossOrigin = '';
     public height = 64;
@@ -66,6 +69,25 @@ describe('SpritesheetManager ownership', () => {
         vi.useRealTimers();
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
+    });
+
+    it('rejects pending descriptor work after same-key image resolver ABA', async () => {
+        const manager = new SpritesheetManager(), resolve = identityTexture, scope = sameProfile;
+        manager.setImageResolver(resolve, scope);
+        const gate = deferred<Response>(); fetchMock.mockReturnValueOnce(gate.promise);
+        const pending = manager.load({ atlasUrl: 'characters/atlas.json' }); const refusal = expect(pending).rejects.toThrow('locale changed');
+        await flush(); manager.setImageResolver(url => `other/${url}`, scope); manager.setImageResolver(resolve, scope);
+        gate.resolve(response()); await refusal;
+        expect(images).toHaveLength(0); expect(manager.has('characters/atlas.json')).toBe(false); manager.destroy();
+    });
+
+    it('separates cached sheets after a new image mapping with the same profile key', async () => {
+        const manager = new SpritesheetManager(), scope = sameProfile;
+        manager.setImageResolver(url => url, scope); const first = await manager.load({ atlasUrl: 'characters/atlas.json' });
+        manager.setImageResolver(() => 'replacement.png', scope);
+        expect(manager.has('characters/atlas.json')).toBe(false);
+        const second = await manager.load({ atlasUrl: 'characters/atlas.json' });
+        expect(second).not.toBe(first); expect(images.at(-1)?.src).toBe('replacement.png'); manager.destroy();
     });
 
     it('deduplicates loads, preserves normalized frames and disposes real Pixi resources once', async () => {
@@ -399,4 +421,28 @@ describe('SpritesheetManager ownership', () => {
         manager.destroy();
         expect(sourceDestroy).toHaveBeenCalledTimes(1);
     });
+    it('keeps per-profile atlas images separate and refuses an old async profile result', async () => {
+        let selected = 'fr';
+        const manager = new SpritesheetManager();
+        manager.setResolver(url => `resolved:${url}`);
+        manager.setImageResolver(url => `${selected}/${url}`, () => selected, () => { const owner = selected; return url => `${owner}/${url}`; });
+        const fr = await manager.load({ atlasUrl: 'characters/atlas.json' });
+        expect(images.at(-1)!.src).toBe('resolved:fr/characters/characters.png');
+        selected = 'en';
+        expect(manager.has('characters/atlas.json')).toBe(false);
+        const en = await manager.load({ atlasUrl: 'characters/atlas.json' });
+        expect(en).not.toBe(fr);
+        expect(images.at(-1)!.src).toBe('resolved:en/characters/characters.png');
+        selected = 'fr'; expect(manager.getFrame('characters/atlas.json', 'idle')).toBe(fr.textures.idle);
+        const responseGate = deferred<Response>();
+        fetchMock.mockReturnValueOnce(responseGate.promise);
+        const old = manager.load({ atlasUrl: 'pending/atlas.json' });
+        const refusal = expect(old).rejects.toThrow('locale changed');
+        await flush(); selected = 'en'; responseGate.resolve(response());
+        await refusal;
+        expect(manager.has('pending/atlas.json')).toBe(false);
+        expect(images).toHaveLength(2);
+        manager.destroy();
+    });
+
 });

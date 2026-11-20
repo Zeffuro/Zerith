@@ -1,12 +1,12 @@
 import { type EngineConfigFile, EngineConfigSchema } from '@zeffuro/zerith-core';
 import { useMemo, useState } from 'react';
 
-import { saveWorkbenchTextFile as fsWriteTextFile } from '../../../services/saveWorkbenchFile';
-import { useProjectStore } from '../../../store/storeBootstrap';
+import { saveProjectEngineConfigFile } from '../../../services/saveProjectEngineConfigFile';
 import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 import { editorTheme as t } from '../../../theme/editorTheme';
 import { AssetPickerField } from '../../inspector/fields/AssetPickerField';
 import { ColorPickerField } from '../../inspector/fields/ColorPickerField';
+import { AccessibilityConfigFields } from './AccessibilityConfigFields';
 import { Field, isRecord, sharedStyles } from './EditorSharedUI';
 import { PlayerConfigFields } from './PlayerConfigFields';
 
@@ -40,8 +40,6 @@ const FONT_FAMILY_PRESETS = [
 export function EngineConfigEditor({ uiScale }: { uiScale: number }) {
     const activeTab = useWorkbenchStore((state) => state.activeTab());
     const updateTabContent = useWorkbenchStore((state) => state.updateTabContent);
-    const clearFileDirty = useProjectStore((state) => state.clearFileDirty);
-    const bumpTreeRevision = useProjectStore((state) => state.bumpTreeRevision);
 
     const [runtimeError, setRuntimeError] = useState<string>();
     const [status, setStatus] = useState('');
@@ -124,10 +122,8 @@ export function EngineConfigEditor({ uiScale }: { uiScale: number }) {
         if (!activeTab || activeTab.kind !== 'engineConfig' || parsedTab.error) return;
         try {
             const nextText = activeTab.textContent ?? '{}';
-            await fsWriteTextFile(activeTab.path, nextText);
+            await saveProjectEngineConfigFile(activeTab.path, nextText);
             updateTabContent(activeTab.id, nextText, { markDirty: false });
-            clearFileDirty(activeTab.path);
-            bumpTreeRevision();
             setStatus('Saved engine config.');
             setRuntimeError(undefined);
         } catch (caughtError: unknown) {
@@ -139,7 +135,7 @@ export function EngineConfigEditor({ uiScale }: { uiScale: number }) {
 
     return (
         <div style={{ display: 'grid', gap: `${10 * uiScale}px`, gridTemplateRows: '1fr auto', height: '100%', padding: `${10 * uiScale}px` }}>
-            <div inert={!parsedTab.canEdit} style={{ alignContent: 'start', display: 'grid', gap: `${10 * uiScale}px`, gridTemplateColumns: '1fr 1fr', minHeight: 0, overflow: 'auto' }}>
+            <div inert={!parsedTab.canEdit} style={{ alignContent: 'start', display: 'grid', gap: `${10 * uiScale}px`, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', minHeight: 0, minWidth: 0, overflow: 'auto' }}>
                 <div style={{ ...sharedStyles.panel(uiScale), overflow: 'visible' }}>
                     <div style={{ color: t.text.muted, fontSize: `${12 * uiScale}px`, marginBottom: `${8 * uiScale}px` }}>Display</div>
                     <div style={{ display: 'grid', gap: `${10 * uiScale}px` }}>
@@ -249,6 +245,7 @@ export function EngineConfigEditor({ uiScale }: { uiScale: number }) {
                         </Field>
                     </div>
                 </div>
+                <AccessibilityConfigFields config={parsedTab.config} onUpdate={updateConfig} uiScale={uiScale} />
                 <PlayerConfigFields config={parsedTab.config} onUpdate={updateConfig} uiScale={uiScale} />
             </div>
 

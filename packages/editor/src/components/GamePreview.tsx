@@ -1,26 +1,31 @@
 import type { Script } from '@zeffuro/zerith-core';
+import type { FocusEvent } from 'react';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useEngineLifecycle } from '../hooks/useEngineLifecycle';
 import { useEngineMute } from '../hooks/useEngineMute';
 import { usePlaybackControl } from '../hooks/usePlaybackControl';
 import { usePlaytestPlayback } from '../hooks/usePlaytestPlayback';
 import { usePlaytestRunning } from '../hooks/usePlaytestRunning';
-import {
-    localizeSceneMapForPreview,
-    localizeScriptForPreview,
-    resolvePreviewLocaleBundle,
-} from '../services/localizationPreview';
+import { resolvePreviewLocaleBundle } from '../services/localizationPreview';
+import { getPreviewSourceGate, subscribePreviewSourceGate } from '../services/previewSourceGate';
 import { useProjectStore } from '../store/storeBootstrap';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { editorTheme as t } from '../theme/editorTheme';
-import { createGamePreviewAccessibilityAttributes } from './gamePreviewAccessibility';
+import { createGamePreviewAccessibilityAttributes, GAME_PREVIEW_STAGE_ID } from './gamePreviewAccessibility';
 import { StagePlacementOverlay } from './StagePlacementOverlay';
 
 export function GamePreview({ script, toolsHost }: { script: Script; toolsHost?: HTMLDivElement }) {
+    const { errors } = useSyncExternalStore(subscribePreviewSourceGate, getPreviewSourceGate);
+    if (errors.length > 0) return <div id={GAME_PREVIEW_STAGE_ID} role="alert" style={{ color: t.accent.red, padding: 12, whiteSpace: 'pre-wrap' }} tabIndex={-1}>Fix scene source before previewing.{'\n'}{errors.join('\n')}</div>;
+    return <ReadyGamePreview script={script} toolsHost={toolsHost} />;
+}
+
+function ReadyGamePreview({ script, toolsHost }: { script: Script; toolsHost?: HTMLDivElement }) {
+    const sourceGate = useSyncExternalStore(subscribePreviewSourceGate, getPreviewSourceGate);
     // Manifest data
     const {
         activeFile,
@@ -31,7 +36,6 @@ export function GamePreview({ script, toolsHost }: { script: Script; toolsHost?:
         macros,
         manifest,
         projectPath,
-        sceneNamespaces,
         scenePaths,
         scenes,
         treeRevision,
@@ -64,52 +68,38 @@ export function GamePreview({ script, toolsHost }: { script: Script; toolsHost?:
         () => resolvePreviewLocaleBundle(locales, previewLocale, manifest?.localization?.defaultLocale),
         [locales, manifest?.localization?.defaultLocale, previewLocale],
     );
-    const activeSceneNamespace = useMemo(
-        () => resolveActiveSceneNamespace(activeFile, sceneNamespaces, scenePaths),
-        [activeFile, sceneNamespaces, scenePaths],
-    );
-    const localizedScript = useMemo(
-        () => localizeScriptForPreview(script, previewLocaleBundle, activeSceneNamespace),
-        [activeSceneNamespace, previewLocaleBundle, script],
-    );
-    const localizedScenes = useMemo(
-        () => localizeSceneMapForPreview(scenes, sceneNamespaces, previewLocaleBundle),
-        [previewLocaleBundle, sceneNamespaces, scenes],
-    );
-    const localizedMacros = useMemo(
-        () => localizeSceneMapForPreview(macros, {}, previewLocaleBundle),
-        [macros, previewLocaleBundle],
-    );
     const localizationReloadKey = useMemo(
         () => `${resolvedPreviewLocale ?? 'source'}:${Object.keys(localePaths).length}:${JSON.stringify(previewLocaleBundle?.namespaces ?? {})}`,
         [localePaths, previewLocaleBundle?.namespaces, resolvedPreviewLocale],
     );
-    const scriptReference = useRef(localizedScript);
-    const projectDataReference = useRef({ characters, items, macros: localizedMacros, scenes: localizedScenes });
+    const scriptReference = useRef(script);
+    const projectDataReference = useRef({ characters, items, macros, scenes });
     const activeFileReference = useRef(activeFile);
 
-    const handleFocus = () => {
+    const handleFocus = (event: FocusEvent<HTMLDivElement>) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return;
         setIsFocused(true);
-        engineReference.current?.setInputEnabled(!isPlacing);
+        engineReference.current?.setInputEnabled(!isPlacing && !getPreviewSourceGate().blocked);
     };
 
-    const handleBlur = () => {
+    const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return;
         setIsFocused(false);
         engineReference.current?.setInputEnabled(false);
     };
 
     useEffect(() => {
-        scriptReference.current = localizedScript;
-    }, [localizedScript]);
+        scriptReference.current = script;
+    }, [script]);
 
     useEffect(() => {
         projectDataReference.current = {
             characters,
             items,
-            macros: localizedMacros,
-            scenes: localizedScenes,
+            macros,
+            scenes,
         };
-    }, [characters, items, localizedMacros, localizedScenes]);
+    }, [characters, items, macros, scenes]);
 
     useEffect(() => {
         activeFileReference.current = activeFile;
@@ -131,7 +121,7 @@ export function GamePreview({ script, toolsHost }: { script: Script; toolsHost?:
 
     useEngineMute({ engineReferenceRef: engineReference, isMuted });
     const previewSceneName = Object.keys(scenePaths).find(name => scenePaths[name] === activeFile);
-    usePlaytestPlayback(projectPath, previewSceneName ? { ...localizedScenes, [previewSceneName]: localizedScript } : localizedScenes);
+    usePlaytestPlayback(projectPath, previewSceneName ? { ...scenes, [previewSceneName]: script } : scenes);
 
     usePlaybackControl({
         containerReference,
@@ -150,6 +140,8 @@ export function GamePreview({ script, toolsHost }: { script: Script; toolsHost?:
     return (
         <div
             {...previewAccessibility.container}
+            data-stage-placement={isPlacing}
+            id={GAME_PREVIEW_STAGE_ID}
             onBlur={handleBlur}
             onFocus={handleFocus}
             ref={containerReference}
@@ -167,7 +159,12 @@ export function GamePreview({ script, toolsHost }: { script: Script; toolsHost?:
             }}
         >
             <canvas {...previewAccessibility.canvas} key={canvasKey} ref={canvasReference} />
-            <StagePlacementOverlay canvas={canvasReference} container={containerReference} onActiveChange={setIsPlacing} tools={toolsHost} />
+            {!sourceGate.blocked && <StagePlacementOverlay canvas={canvasReference} container={containerReference} onActiveChange={setIsPlacing} tools={toolsHost} />}
+            {sourceGate.blocked && (
+                <div role="status" style={{ background: 'rgba(0,0,0,0.75)', color: t.text.muted, left: 0, padding: 8, position: 'absolute', top: 0 }}>
+                    {sourceGate.pending ? 'Checking scene source… Preview paused.' : 'Scene source checked. Resume to continue.'}
+                </div>
+            )}
             {!isFocused && isStarted && !isPlacing && (
                 <div
                     {...previewAccessibility.focusHint}
@@ -183,33 +180,9 @@ export function GamePreview({ script, toolsHost }: { script: Script; toolsHost?:
                         right: 10,
                     }}
                 >
-                    Click to control
+                    Focus Preview to use story controls
                 </div>
             )}
         </div>
     );
 }
-
-function normalizeFilePath(path: string): string {
-    return path.replaceAll('\\', '/').replaceAll(/\/+/gu, '/');
-}
-
-function resolveActiveSceneNamespace(
-    activeFile: string | undefined,
-    sceneNamespaces: Record<string, string | undefined>,
-    scenePaths: Record<string, string | undefined>,
-): string | undefined {
-    if (!activeFile) return;
-    const normalizedActiveFile = normalizeFilePath(activeFile);
-
-    for (const [sceneName, scenePath] of Object.entries(scenePaths)) {
-        if (!scenePath) continue;
-        if (normalizeFilePath(scenePath) === normalizedActiveFile) {
-            return sceneNamespaces[sceneName] ?? `scene.${sceneName}`;
-        }
-    }
-
-    return;
-}
-
-

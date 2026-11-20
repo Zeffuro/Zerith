@@ -1,6 +1,7 @@
 import { CURRENT_CONTENT_SCHEMA_VERSION } from '@zeffuro/zerith-core/schemas';
 
-import { fsJoin, fsMkdir, fsWriteTextFile } from './fs';
+import { FIRST_VN_PATH } from './firstVn/constants';
+import { fsJoin, fsMkdir, fsWriteBinaryFileExclusive, fsWriteTextFile } from './fs';
 import { type ProjectDestinationOptions, withProjectDestination } from './projectDestination';
 
 export type NewProjectOptions = {
@@ -30,7 +31,7 @@ export type NewProjectTemplateDefinition = {
     tags: readonly string[];
 };
 
-export type NewProjectTemplateId = 'blank' | 'classic-vn';
+export type NewProjectTemplateId = 'blank' | 'classic-vn' | 'first-vn';
 
 export type NewProjectTemplateOnboardingCheck = {
     description: string;
@@ -88,6 +89,17 @@ export const NEW_PROJECT_TEMPLATES: readonly NewProjectTemplateDefinition[] = [
         summary: 'Recommended VN-first starter.',
         tags: ['recommended', 'localization', 'branching'],
     },
+    {
+        category: 'starter',
+        defaultName: 'A Morning at the Studio',
+        description: 'A short branching scene with a guide for editing, testing, translating, and exporting it.',
+        id: 'first-vn',
+        initialEntry: FIRST_VN_PATH,
+        label: 'First VN Tutorial',
+        onboardingChecks: [{ description: 'Includes the studio scene, Aria, and the music used in the guide.', id: 'tutorial-assets', label: 'Exercise files included' }],
+        summary: 'Follow the guide in the Editor as you make your first visual novel.',
+        tags: ['guided', 'writer'],
+    },
 ] as const;
 
 const TEMPLATE_BY_ID = new Map<string, NewProjectTemplateDefinition>(
@@ -137,28 +149,17 @@ export async function createNewProject(options: NewProjectOptions): Promise<NewP
     }
 
     return withProjectDestination(projectPath, options, async (projectPath, check) => {
-        if (template.id === 'classic-vn') {
-            await createClassicVnProject({
-                check,
-                projectAuthor,
-                projectName,
-                projectPath,
-            });
-            return {
-                initialEntryPath: await resolveTemplateInitialEntryPath(projectPath, template),
-                manifestPath: await fsJoin(projectPath, 'game.json'),
-                onboardingChecks: template.onboardingChecks,
-                projectPath,
-                templateId: template.id,
-            };
+        if (template.id === 'blank') {
+            await createBlankProject({ check, projectAuthor, projectName, projectPath });
+        } else {
+            const classic = getClassicVnStarterTemplateEntries();
+            let entries: Array<[string, string | Uint8Array]> = classic;
+            if (template.id === 'first-vn') {
+                const { firstVnTemplateEntries } = await import('./firstVn/template');
+                entries = firstVnTemplateEntries(classic);
+            }
+            await writeProjectTemplate({ check, entries, projectAuthor, projectName, projectPath });
         }
-
-        await createBlankProject({
-            check,
-            projectAuthor,
-            projectName,
-            projectPath,
-        });
 
         return {
             initialEntryPath: await resolveTemplateInitialEntryPath(projectPath, template),
@@ -244,40 +245,6 @@ async function createBlankProject(options: {
     await fsWriteTextFile(engineConfigPath, `${JSON.stringify(engineConfig, undefined, 4)}\n`, { createOnly: true });
 }
 
-async function createClassicVnProject(options: {
-    check: () => void;
-    projectAuthor: string;
-    projectName: string;
-    projectPath: string;
-}): Promise<void> {
-    const { check, projectAuthor, projectName, projectPath } = options;
-    const templateEntries = getClassicVnStarterTemplateEntries();
-
-    if (templateEntries.length === 0) {
-        throw new Error('Classic VN starter template files are missing.');
-    }
-
-    check();
-
-    const createdDirectories = new Set<string>();
-    for (const [relativePath, rawContents] of templateEntries) {
-        const targetPath = await fsJoin(projectPath, ...relativePath.split('/'));
-        const directoryPath = await getDirectoryPath(projectPath, relativePath);
-
-        check();
-        if (!createdDirectories.has(directoryPath)) {
-            await fsMkdir(directoryPath, true);
-            createdDirectories.add(directoryPath);
-        }
-
-        const contents = relativePath === 'game.json'
-            ? applyManifestIdentity(rawContents, projectName, projectAuthor)
-            : normalizeTextFile(rawContents);
-        check();
-        await fsWriteTextFile(targetPath, contents, { createOnly: true });
-    }
-}
-
 function getClassicVnStarterTemplateEntries(): Array<[string, string]> {
     return Object.entries(CLASSIC_VN_STARTER_FILES)
         .map(([path, contents]) => [toClassicVnStarterRelativePath(path), contents] as const)
@@ -312,4 +279,42 @@ function toClassicVnStarterRelativePath(path: string): string | undefined {
     }
 
     return normalizedPath.slice(markerIndex + marker.length);
+}
+
+async function writeProjectTemplate(options: {
+    check: () => void;
+    entries: readonly (readonly [string, string | Uint8Array])[];
+    projectAuthor: string;
+    projectName: string;
+    projectPath: string;
+}): Promise<void> {
+    const { check, entries, projectAuthor, projectName, projectPath } = options;
+
+    if (entries.length === 0) {
+        throw new Error('Project template files are missing.');
+    }
+
+    check();
+
+    const createdDirectories = new Set<string>();
+    for (const [relativePath, rawContents] of entries) {
+        const targetPath = await fsJoin(projectPath, ...relativePath.split('/'));
+        const directoryPath = await getDirectoryPath(projectPath, relativePath);
+
+        check();
+        if (!createdDirectories.has(directoryPath)) {
+            await fsMkdir(directoryPath, true);
+            createdDirectories.add(directoryPath);
+        }
+
+        check();
+        if (typeof rawContents === 'string') {
+            const contents = relativePath === 'game.json'
+                ? applyManifestIdentity(rawContents, projectName, projectAuthor)
+                : normalizeTextFile(rawContents);
+            await fsWriteTextFile(targetPath, contents, { createOnly: true });
+        } else {
+            await fsWriteBinaryFileExclusive(targetPath, rawContents, () => { check(); return true; });
+        }
+    }
 }

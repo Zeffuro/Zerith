@@ -1,10 +1,12 @@
 import type { GlobalSearchProjectData, GlobalSearchReplacementFile } from './contracts';
+import type { WriterReplacementSession } from './writerReplacementSession';
 
 import { useProjectStore } from '../../store/storeBootstrap';
 import { useWorkbenchStore } from '../../store/useWorkbenchStore';
 import { normalizePathForComparison } from '../../utils/pathComparison';
 import { fsReadTextFile, fsWriteTextFile } from '../fs';
 import { applyMacrosFile, applyScriptFile } from '../projectOpeners';
+import { isWriterScenePath } from '../sceneDocuments/reader';
 import { replacementModelText, replacementSourceContent } from './replacementSource';
 import { resolveReplacementTarget } from './replacementTargetResolver';
 
@@ -19,7 +21,7 @@ export type ReplacementResult = {
     saved: string[];
     skipped: string[];
 };
-type PreparedFile = { expectedContent: string; modelText: string } & GlobalSearchReplacementFile;
+type PreparedFile = { expectedContent: string; modelText: string; writer?: { session: WriterReplacementSession; targetModelText: string } } & GlobalSearchReplacementFile;
 let applying = false;
 
 export async function applySearchReplacement(plan: ReplacementPlan): Promise<ReplacementResult> {
@@ -39,6 +41,13 @@ export async function applySearchReplacement(plan: ReplacementPlan): Promise<Rep
             if (!plan.isCurrent()) return skipRemaining();
             try {
                 checkFile(plan, file);
+                if (file.writer) {
+                    await fsWriteTextFile(file.filePath, file.content, { expectedContent: file.expectedContent }, () => { checkFile(plan, file); return true; });
+                    result.saved.push(file.filePath);
+                    if (!plan.isSessionCurrent()) return skipRemaining();
+                    file.writer.session.adopt(file.expectedContent, file.content, replacementModelText(file, useProjectStore.getState()) === file.modelText);
+                    continue;
+                }
                 const originalTabs = tabsForPath(file.filePath).map(tab => ({ savedTextContent: tab.savedTextContent, tab, textContent: tab.textContent }));
                 const closedTabs = new Set<string>();
                 const unsubscribe = useWorkbenchStore.subscribe(state => {
@@ -102,6 +111,12 @@ export async function prepareSearchReplacement(
         }
     };
     check();
+    const writerSessions = new Map<string, WriterReplacementSession>();
+    if (files.some(file => isWriterScenePath(file.filePath))) {
+        const { captureWriterReplacementSession } = await import('./writerReplacementSession');
+        check();
+        for (const file of files.filter(file => isWriterScenePath(file.filePath))) writerSessions.set(file.filePath, captureWriterReplacementSession(file.filePath));
+    }
     const prepared: PreparedFile[] = [];
     for (const { file, modelText } of baselines) {
         const expectedContent = await fsReadTextFile(file.filePath);
@@ -111,7 +126,12 @@ export async function prepareSearchReplacement(
         if (tabs.some(tab => tab.savedTextContent !== undefined && tab.savedTextContent !== expectedContent)) {
             throw new Error(`Source changed: ${file.filePath}. Reopen the file and search again.`);
         }
-        prepared.push({ ...file, content: replacementSourceContent(file, expectedContent, modelText), expectedContent, modelText });
+        const session = writerSessions.get(file.filePath);
+        session?.assertCurrent(expectedContent);
+        const content = replacementSourceContent(file, expectedContent, modelText);
+        check();
+        session?.assertCurrent(expectedContent);
+        prepared.push({ ...file, content, expectedContent, modelText, ...(session ? { writer: { session, targetModelText: file.content } } : {}) });
     }
     return { consumed: false, files: prepared, isCurrent, isSessionCurrent };
 }
@@ -131,6 +151,13 @@ function checkFile(plan: ReplacementPlan, file: PreparedFile): void {
     assertClean(file.filePath);
     if (replacementModelText(file, useProjectStore.getState()) !== file.modelText) {
         throw new Error(`Search content changed: ${file.filePath}. Search again before replacing.`);
+    }
+    if (file.writer) {
+        file.writer.session.assertCurrent(file.expectedContent);
+        const source = replacementSourceContent({ ...file, content: file.writer.targetModelText }, file.expectedContent, file.modelText);
+        if (source !== file.content) throw new Error('Writer replacement changed since confirmation. Search again.');
+        if (!plan.isCurrent()) throw new Error('Project changed while validating replacement. Search again.');
+        file.writer.session.assertCurrent(file.expectedContent);
     }
 }
 

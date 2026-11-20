@@ -4,9 +4,11 @@ import type { PanelFocusManager } from '../../ui/PanelFocusManager';
 import type { IBaseManager } from './IBaseManager';
 
 export interface IOverlayManager extends IBaseManager {
+    acquireBusy?(): () => void;
     close(): void;
     closePanel(): void;
     config: Required<OverlayConfig>;
+    configurePlaybackPause?(acquire: () => () => void): void;
     readonly focus: PanelFocusManager;
     hasPanel(id: string): boolean;
     readonly isOpen: boolean;

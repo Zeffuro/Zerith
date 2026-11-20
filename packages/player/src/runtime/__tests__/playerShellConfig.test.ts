@@ -117,4 +117,13 @@ describe('player shell configuration', () => {
             expect(normalizePlayerAccentColor(value)).toBeUndefined();
         }
     });
+
+    it('resolves valid button art independently and ignores unsafe or unsupported artwork', () => {
+        expect(normalizePlayerShellConfig({
+            buttonArt: { back: 'assets/audio.ogg', menu: 'assets/UI%20icons/rain.SVG', settings: ' //other.test/gear.png ' },
+        }).buttonArt).toEqual({ menu: 'assets/UI%20icons/rain.SVG' });
+        for (const art of [undefined, [], { back: '%2e%2E/icon.png' }, { menu: 'a.svg#sprite' }, { settings: 50 }]) {
+            expect(normalizePlayerShellConfig({ buttonArt: art }).buttonArt).toBeUndefined();
+        }
+    });
 });

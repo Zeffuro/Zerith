@@ -35,6 +35,26 @@ describe('runtime input routing', () => {
     beforeEach(() => vi.stubGlobal('document', { activeElement: undefined }));
     afterEach(() => vi.unstubAllGlobals());
 
+    it('routes rollback only once while playing and preserves input ownership', () => {
+        const h = harness();
+        h.key('PageUp');
+        expect(h.emit.mock.calls).toEqual([['input:rollback']]);
+        h.key('PageUp', { repeat: true });
+        h.key('PageUp', { shiftKey: true });
+        h.key('PageUp', { ctrlKey: true });
+        h.key('PageUp', { target: { closest: () => ({}) } as unknown as EventTarget });
+        h.state.overlay = true; h.key('PageUp');
+        h.state.overlay = false; h.state.started = false; h.key('PageUp');
+        expect(h.emit).toHaveBeenCalledTimes(1);
+    });
+
+    it('honors an authored rollback key without overriding the menu key', () => {
+        const h = harness({ rollbackKey: 'r' }); h.key('r');
+        expect(h.emit.mock.calls).toEqual([['input:rollback']]);
+        const overlap = harness({ rollbackKey: 'Escape' }); overlap.key('Escape');
+        expect(overlap.emit.mock.calls).toEqual([['menu:toggle']]);
+    });
+
     it('opens with the authored menu key and uses the back key inside menus', () => {
         const context = harness({ menuKey: 'm' });
         context.key('Escape');

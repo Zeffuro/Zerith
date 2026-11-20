@@ -1,0 +1,8 @@
+{
+    "id": "example.hearing-editor",
+    "name": "Hall Key Hearing",
+    "version": "1.0.0",
+    "pluginApiVersion": 1,
+    "entry": "index.mjs",
+    "capabilities": ["commands"]
+}

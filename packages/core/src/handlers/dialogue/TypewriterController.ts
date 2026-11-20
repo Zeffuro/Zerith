@@ -1,5 +1,7 @@
+import type { ReducedMotionPreference } from '../../runtime/reducedMotion';
 import type { Token } from '../../utils/TextParser';
 
+import { waitForPresentationTask } from '../../runtime/presentationExecution';
 import { waitForAbortableDelay } from '../../utils/AsyncHelpers';
 
 const VOID_HTML_TAGS = new Set([
@@ -19,22 +21,64 @@ const VOID_HTML_TAGS = new Set([
     'wbr',
 ]);
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const RetirementPromise = Promise;
+const waiterValues = Reflect.get(Set.prototype, 'values');
+const clearWaiters = Reflect.get(Set.prototype, 'clear');
+
 export interface TypewriterRunOptions {
     blipUrl?: string;
     consumeSkip: () => boolean;
     createPromptBlinker: () => { destroy: () => void };
     getMessageText: () => string;
     initialSpeed: number;
+    motionPreference?: ReducedMotionPreference;
     playVoice: (url: string) => Promise<void>;
     reducedMotion?: boolean;
     setMessageText: (text: string) => void;
     signal: AbortSignal;
+    skipSignal?: AbortSignal;
     tokens: Token[];
     waitForPromptInput: (signal: AbortSignal) => Promise<void>;
 }
 
 export class TypewriterController {
+    #waiters = new Set<() => void>();
+
+    public retire(): void {
+        for (const resolve of waiterValues.call(this.#waiters) as Iterable<() => void>) resolve();
+        clearWaiters.call(this.#waiters);
+    }
+
     public async run(options: TypewriterRunOptions): Promise<void> {
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        options.signal.addEventListener('abort', abort, { once: true });
+        if (options.signal.aborted) abort();
+        let resolveRetired!: () => void;
+        const retired = new RetirementPromise<void>(resolve => { resolveRetired = resolve; });
+        this.#waiters.add(resolveRetired);
+        let motion = new AbortController();
+        const updateMotion = () => {
+            if (options.motionPreference?.enabled ?? options.reducedMotion) motion.abort();
+            else motion = new AbortController();
+        };
+        const unsubscribe = options.motionPreference?.subscribe(updateMotion);
+        updateMotion();
+        try { await RetirementPromise.race([this.runCurrent({ ...options, signal: controller.signal }, () => motion.signal), retired]); }
+        finally {
+            unsubscribe?.();
+            this.#waiters.delete(resolveRetired);
+            options.signal.removeEventListener('abort', abort);
+            controller.abort();
+        }
+    }
+
+    private async delay(ms: number, signal: AbortSignal): Promise<void> {
+        await waitForAbortableDelay(ms, signal);
+    }
+
+    private async runCurrent(options: TypewriterRunOptions, motionSignal: () => AbortSignal): Promise<void> {
         const {
             blipUrl,
             consumeSkip,
@@ -42,15 +86,16 @@ export class TypewriterController {
             getMessageText,
             initialSpeed,
             playVoice,
-            reducedMotion,
             setMessageText,
             signal,
+            skipSignal,
             tokens,
             waitForPromptInput,
         } = options;
 
         let speed = initialSpeed;
         let currentText = getMessageText();
+        const delaySignal = skipSignal ? AbortSignal.any([signal, skipSignal]) : signal;
 
         for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex++) {
             if (signal.aborted) return;
@@ -59,7 +104,7 @@ export class TypewriterController {
             if (token.type === 'prompt') {
                 const blinker = createPromptBlinker();
                 try {
-                    await waitForPromptInput(signal);
+                    await waitForPromptInput(delaySignal);
                 } finally {
                     blinker.destroy();
                 }
@@ -79,9 +124,7 @@ export class TypewriterController {
             }
 
             if (token.type === 'wait') {
-                if (!reducedMotion) {
-                    await this.delay(token.ms, signal);
-                }
+                await this.delay(token.ms, AbortSignal.any([delaySignal, motionSignal()]));
                 continue;
             }
 
@@ -95,8 +138,8 @@ export class TypewriterController {
                     blipUrl,
                     consumeSkip,
                     currentText,
+                    motionSignal: motionSignal(),
                     playVoice,
-                    reducedMotion,
                     setMessageText,
                     signal,
                     speed,
@@ -106,16 +149,12 @@ export class TypewriterController {
         }
     }
 
-    private async delay(ms: number, signal: AbortSignal): Promise<void> {
-        await waitForAbortableDelay(ms, signal);
-    }
-
     private async typeText(options: {
         blipUrl?: string;
         consumeSkip: () => boolean;
         currentText: string;
+        motionSignal: AbortSignal;
         playVoice: (url: string) => Promise<void>;
-        reducedMotion?: boolean;
         setMessageText: (text: string) => void;
         signal: AbortSignal;
         speed: number;
@@ -125,53 +164,57 @@ export class TypewriterController {
             blipUrl,
             consumeSkip,
             currentText,
+            motionSignal,
             playVoice,
-            reducedMotion,
             setMessageText,
             signal,
             speed: requestedSpeed,
             text,
         } = options;
 
-        const speed = reducedMotion ? 0 : requestedSpeed;
         let current = currentText;
-        let index = 0;
+        if (signal.aborted) return current;
+        if (requestedSpeed <= 0 || motionSignal.aborted) {
+            current += text;
+            setMessageText(balanceTypewriterHtml(current));
+            return current;
+        }
 
-        while (index < text.length) {
+        let lastRendered = balanceTypewriterHtml(current);
+        let index = 0;
+        const animationSignal = AbortSignal.any([signal, motionSignal]);
+        for (const part of typewriterParts(text)) {
             if (signal.aborted) return current;
 
-            if (consumeSkip()) {
+            const skip = consumeSkip();
+            if (skip || motionSignal.aborted) {
                 current += text.slice(index);
                 setMessageText(balanceTypewriterHtml(current));
                 return current;
             }
+            current += part.value;
+            index += part.value.length;
+            if (part.markup) continue;
 
-            if (text[index] === '<') {
-                const end = text.indexOf('>', index);
-                if (end === -1) {
-                    current += text.slice(index);
-                    index = text.length;
-                } else {
-                    current += text.slice(index, end + 1);
-                    index = end + 1;
-                }
-            } else {
-                const ch = text[index];
-                current += ch;
-
-                if (blipUrl && ch !== ' ' && ch !== '\n') {
-                    await playVoice(blipUrl).catch(() => {
-                        // Typewriter blips are cosmetic; missing audio must not stop dialogue.
-                    });
-                }
-                index++;
+            if (blipUrl && part.value.trim()) {
+                await waitForPresentationTask(playVoice(blipUrl).catch(() => {
+                    // Typewriter blips are cosmetic; missing audio must not stop dialogue.
+                }), animationSignal);
             }
 
-            setMessageText(balanceTypewriterHtml(current));
-            if (speed > 0) {
-                await this.delay(speed, signal);
+            if (signal.aborted) return current;
+            if (motionSignal.aborted) {
+                current += text.slice(index);
+                setMessageText(balanceTypewriterHtml(current));
+                return current;
             }
+            lastRendered = balanceTypewriterHtml(current);
+            setMessageText(lastRendered);
+            await this.delay(requestedSpeed, animationSignal);
         }
+
+        const finalText = balanceTypewriterHtml(current);
+        if (finalText !== lastRendered && !signal.aborted) setMessageText(finalText);
 
         return current;
     }
@@ -198,15 +241,24 @@ export function balanceTypewriterHtml(text: string): string {
         openTags.push(tagName);
     }
 
-    if (openTags.length === 0) {
-        return text;
-    }
-
-    return `${text}${openTags.toReversed().map((tagName) => `</${tagName}>`).join('')}`;
+    return openTags.length === 0 ? text : `${text}${openTags.toReversed().map((tagName) => `</${tagName}>`).join('')}`;
 }
 
 function closeMatchingTag(openTags: string[], tagName: string): void {
     const index = openTags.lastIndexOf(tagName);
     if (index === -1) return;
     openTags.splice(index, 1);
+}
+
+function* typewriterParts(text: string): Generator<{ markup: boolean; value: string }> {
+    const parts = /<(?:[^>"']|"[^"]*"|'[^']*')*>|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);|[^<&]+|[<&]/giu;
+    for (const [part] of text.matchAll(parts)) {
+        if (part.startsWith('<') && part.endsWith('>')) {
+            yield { markup: true, value: part };
+        } else if (part.startsWith('&') && part.endsWith(';')) {
+            yield { markup: false, value: part };
+        } else {
+            for (const { segment } of graphemes.segment(part)) yield { markup: false, value: segment };
+        }
+    }
 }

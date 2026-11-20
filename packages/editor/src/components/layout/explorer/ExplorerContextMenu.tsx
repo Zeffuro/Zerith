@@ -1,6 +1,7 @@
 import { editorTheme as t } from '../../../theme/editorTheme';
+import { type ContextMenuAnchor, finishContextMenu, KeyboardContextMenu } from '../KeyboardContextMenu';
 
-export type ExplorerContextMenuState = {
+export type ExplorerContextMenuState = (ContextMenuAnchor & {
     canDelete?: boolean;
     canDuplicate?: boolean;
     canMoveAsset?: boolean;
@@ -15,9 +16,7 @@ export type ExplorerContextMenuState = {
     onAction: (action: ExplorerMenuAction) => void;
     onClose: () => void;
     path: string;
-    x: number;
-    y: number;
-} | undefined;
+}) | undefined;
 
 export type ExplorerMenuAction =
     | 'delete'
@@ -60,8 +59,9 @@ export function ExplorerContextMenu({ menu, uiScale }: { menu: ExplorerContextMe
     };
 
     return (
-        <div
-            onMouseDown={(event) => event.stopPropagation()}
+        <KeyboardContextMenu
+            label={`Actions for ${menu.name}`}
+            menu={menu}
             style={{
                 background: t.bg.popup,
                 border: `1px solid ${t.border.normal}`,
@@ -111,7 +111,7 @@ export function ExplorerContextMenu({ menu, uiScale }: { menu: ExplorerContextMe
             <ActionRow action="rename" itemStyle={itemStyle} label="Rename..." menu={menu} />
             <ActionRow action="delete" itemStyle={itemStyle} label="Delete..." menu={menu} />
             <ActionRow action="reveal" itemStyle={itemStyle} label="Reveal in File Manager" menu={menu} />
-        </div>
+        </KeyboardContextMenu>
     );
 }
 
@@ -130,8 +130,8 @@ function ActionRow({ action, disabled = false, itemStyle, label, menu }: ActionR
             disabled={resolvedDisabled}
             onClick={() => {
                 if (resolvedDisabled) return;
+                finishContextMenu(menu);
                 menu.onAction(action);
-                menu.onClose();
             }}
             onMouseEnter={(event) => {
                 if (!resolvedDisabled) event.currentTarget.style.background = t.bg.hover;

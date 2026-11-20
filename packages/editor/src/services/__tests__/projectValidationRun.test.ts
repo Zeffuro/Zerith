@@ -5,10 +5,12 @@ import type { ProjectValidationReport } from '../projectValidationReport';
 
 import { executeProjectValidationCommand } from '../projectValidationCommand';
 import { createProjectValidationRunner } from '../projectValidationRun';
+import { analyzeReachableChoices } from '../reachableChoiceTraversal';
 
 vi.mock('../../store/storeBootstrap', () => ({ useProjectStore: { getState: vi.fn() } }));
 vi.mock('../../store/useEditorStore', () => ({ useEditorStore: { getState: vi.fn() } }));
 vi.mock('../../store/actions/consoleMessageActions', () => ({ executeConsoleMessageAction: vi.fn() }));
+vi.mock('@pixi/sound', () => ({ sound: {} }));
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
@@ -18,12 +20,13 @@ function deferred<T>() {
 }
 
 function fixture(dirty = false) {
-    const project: Pick<ProjectState, 'dirtyFiles' | 'projectGeneration' | 'projectPath' | 'saveAllDirtyFiles'> = {
+    const project: Pick<ProjectState, 'dirtyFiles' | 'projectGeneration' | 'projectPath' | 'saveAllDirtyFiles' | 'treeRevision'> = {
         dirtyFiles: new Set(dirty ? ['/A/intro.json'] : []), projectGeneration: 1, projectPath: '/A',
         saveAllDirtyFiles: vi.fn<() => Promise<SaveAllResult>>(() => {
             project.dirtyFiles = new Set();
             return Promise.resolve({ failed: [], saved: ['/A/intro.json'], skipped: [] });
         }),
+        treeRevision: 0,
     };
     const cancel = vi.fn();
     const log = vi.fn();
@@ -41,7 +44,9 @@ function report(projectPath: string): ProjectValidationReport {
         backlog: { duplicateLineIds: [], entries: [], hiddenCount: 0, missingLineIds: [], visibleCount: 0, voicedCount: 0 },
         graph: { issues: [], labelReferences: [], labelsByScene: {}, reachableScenes: [], sceneEdges: [], unreachableScenes: [] },
         localization: { localeReports: [], referenceCount: 0, references: [] },
-        manifest: {}, manifestPath: `${projectPath}/game.json`, projectPath, scenes: [],
+        manifest: {}, manifestPath: `${projectPath}/game.json`, projectPath,
+        reachability: { assetCoverage: 'checked', issues: [], status: 'analyzed', traversal: analyzeReachableChoices({ scenes: [{ commands: [], sceneName: 'intro' }] }) },
+        scenes: [],
     };
 }
 
@@ -165,6 +170,32 @@ describe('saved project validation ownership', () => {
         expect(f.log).not.toHaveBeenCalled();
         expect(f.cancel).toHaveBeenCalledWith(expect.stringContaining('files changed'));
         expect(f.project.dirtyFiles).toEqual(new Set(['/A/intro.json']));
+    });
+
+    it('suppresses results across an edit saved before the report finishes', async () => {
+        const f = fixture();
+        const pendingReport = deferred<ProjectValidationReport>();
+        f.buildReport.mockReturnValueOnce(pendingReport.promise);
+        const pending = f.run(f.session());
+        f.project.dirtyFiles = new Set(['/A/intro.json']);
+        f.project.dirtyFiles = new Set();
+        pendingReport.resolve(report('/A'));
+        const result = await pending;
+        expect(result.status).toBe('cancelled');
+        expect(f.cancel).toHaveBeenCalledWith(expect.stringContaining('files changed'));
+        expect(f.log).not.toHaveBeenCalled();
+    });
+
+    it('suppresses results across an observed external project change', async () => {
+        const f = fixture();
+        const pendingReport = deferred<ProjectValidationReport>();
+        f.buildReport.mockReturnValueOnce(pendingReport.promise);
+        const pending = f.run(f.session());
+        f.project.treeRevision++;
+        pendingReport.resolve(report('/A'));
+        const result = await pending;
+        expect(result.status).toBe('cancelled');
+        expect(f.log).not.toHaveBeenCalled();
     });
 
     it('does not let a stale action invalidate the current run', async () => {

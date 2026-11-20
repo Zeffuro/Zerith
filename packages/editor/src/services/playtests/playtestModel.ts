@@ -1,4 +1,4 @@
-import type { Serializable } from '@zeffuro/zerith-core';
+import type { SceneMap, Serializable } from '@zeffuro/zerith-core';
 
 export type PlaytestDocument = { scenarios: PlaytestScenario[]; version: 1 };
 
@@ -62,6 +62,15 @@ export function parsePlaytestScenario(value: unknown): PlaytestScenario {
 export function parsePlaytestState(value: unknown): Record<string, Serializable> {
     if (!isRecord(value) || !isSerializable(value, 0)) throw new Error('Variables must be a JSON object with ordinary keys.');
     return structuredClone(value) as Record<string, Serializable>;
+}
+
+export function validatePlaytestTarget(scenario: PlaytestScenario, scenes: SceneMap, itemIds: string[], locales: string[]): void {
+    const script = scenes[scenario.scene];
+    if (!script) throw new Error(`Scene ${scenario.scene} is no longer in this project.`);
+    if (scenario.index >= script.length) throw new Error('The starting command is no longer in this scene.');
+    const missing = scenario.inventory.filter(id => !itemIds.includes(id));
+    if (missing.length > 0) throw new Error(`Unknown inventory items: ${missing.join(', ')}.`);
+    if (scenario.locale && !locales.includes(scenario.locale)) throw new Error(`Locale ${scenario.locale} is no longer available.`);
 }
 
 function equalJson(left: unknown, right: unknown): boolean {

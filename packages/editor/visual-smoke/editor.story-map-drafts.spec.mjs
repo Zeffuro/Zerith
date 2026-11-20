@@ -41,7 +41,7 @@ async function fixture(page, name) {
 async function showMap(page) {
     await dock(page, 'story_map');
     await expect(page.getByRole('region', { name: 'Story map', exact: true })).toBeVisible();
-    const maximize = page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Story Map' }).getByTitle('Maximize tab set');
+    const maximize = page.locator('.flexlayout__tabset_tabbar_outer').filter({ hasText: 'Story Map' }).getByRole('button', { name: 'Maximize tabset', exact: true });
     if (await maximize.count()) await maximize.click();
     await page.getByLabel('Macros', { exact: true }).check();
 }

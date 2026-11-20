@@ -171,8 +171,8 @@ export class SaveLoadPanel implements MenuPanel {
             const activateSlot = () => {
                 if (this.mode === 'save') {
                     try {
-                        this.saves.save(slotNumber);
-                        this.notifications.show(`Saved to Slot ${slotNumber}`);
+                        const result = this.saves.save(slotNumber);
+                        this.notifications.show(`Saved to Slot ${slotNumber}${result?.historyOmitted ? '. Earlier moments omitted because save storage is full.' : ''}`);
                         this.closeOverlay();
                     } catch (error) {
                         this.notifications.show(error instanceof Error ? error.message : 'Failed to save');

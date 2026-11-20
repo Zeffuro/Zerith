@@ -1,0 +1,27 @@
+{
+    "$schema": "zerith/locale",
+    "schemaVersion": 2,
+    "locale": "en",
+    "namespaces": {
+        "scene.closing": {
+            "opening": "At ten, the café belonged to the people who stayed to stack the chairs.",
+            "lyn.ready": "Ready?",
+            "lights": "I thought we were just here to turn out the lights.",
+            "book": "We are. I’m trying to decide what to do with the blue book.",
+            "pages": "The cover had gone soft at the corners. Inside were recipes, phone numbers, and a map someone had drawn for a stranger in the rain.",
+            "take-it": "You could take it. You were the one who put it here.",
+            "belongs": "I put down a blank book. The rest of it belongs to everyone who wrote in it.",
+            "leave.label": "Leave it on the last table",
+            "leave.tomorrow": "Tomorrow, someone will find it before they find the menu.",
+            "leave.table": "The new owner said she’s keeping this table. It's the only one that doesn't wobble.",
+            "leave.page": "Lyn set the book beside the sugar jar, open to the first clean page.",
+            "station.label": "Take it to the station",
+            "station.train": "We can catch the last train if we leave now.",
+            "station.shelf": "There's a shelf by the ticket window. I used to leave my paperbacks there.",
+            "station.map": "Lyn tucked the book under her arm. From between two pages, a corner of the map stuck out like a ticket.",
+            "john.ready": "Ready?",
+            "listen": "Give me a second. I want to remember what it sounds like when the fridge stops.",
+            "close": "Outside, John held the door while Lyn turned the key. Neither of them pulled away until they heard the lock catch."
+        }
+    }
+}

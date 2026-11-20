@@ -64,10 +64,13 @@ export function createAudioManagerMock(overrides: Partial<IAudioManager> = {}): 
         masterVolume: 1,
         muted: false,
         pauseBgm: vi.fn(),
+        pauseVoiceLines: vi.fn(() => noop),
         playBgm: vi.fn(() => Promise.resolve()),
         playCue: vi.fn(() => Promise.resolve()),
         playSfx: vi.fn(defaultPlaySfxMock),
         playVoice: vi.fn(() => Promise.resolve()),
+        playVoiceCue: vi.fn(() => createVoicePlaybackMock()),
+        playVoiceLine: vi.fn(() => createVoicePlaybackMock()),
         preloadAudio: vi.fn(() => Promise.resolve()),
         resumeBgm: vi.fn(),
         setMasterVolume: vi.fn(),
@@ -217,4 +220,16 @@ export function createStateManagerMock(overrides: Partial<IStateManager> = {}): 
 
     return { ...base, ...overrides };
 }
+
+function createVoicePlaybackMock(): ReturnType<IAudioManager['playVoiceLine']> {
+    return {
+        finished: Promise.resolve({ reason: 'completed' }),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        state: 'completed',
+        stop: vi.fn(),
+    };
+}
+
+function noop(): void {}
 

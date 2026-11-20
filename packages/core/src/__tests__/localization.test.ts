@@ -93,6 +93,23 @@ describe('localization', () => {
             'scene.intro',
             'scene.intro',
         ]);
+        expect(references.map(reference => reference.path)).toEqual([[0], [1, 'options', 0, 'commands', 0], [2, 'onTrue', 0, 'commands', 0]]);
+    });
+
+    it('keeps command-like plugin payloads opaque and reports actual known child paths', () => {
+        const line = { lineId: 'line', speaker: '', text: 'Text', type: 'dialogue' };
+        const plugin = { body: [line], commands: [line], onFalse: [line], onTrue: [line], options: [{ commands: [line], label: 'Metadata', labelId: 'metadata' }], type: 'plugin.data' };
+        const script = [plugin, { body: [{ body: [line], type: 'while' }], type: 'for' }];
+        expect(collectTextLocalizationReferences(script)).toEqual([{ kind: 'dialogue', lineId: 'line', namespace: undefined, path: [1, 'body', 0, 'body', 0], text: 'Text' }]);
+    });
+
+    it('does not resolve inherited namespace or translation properties', () => {
+        const bundle: LocaleBundle = { locale: 'en', namespaces: { story: { line: 'Present' } } };
+        expect(resolveLocalizedText(bundle, 'toString', { fallback: 'Source', namespace: 'story' })).toBe('Source');
+        expect(resolveLocalizedText(bundle, 'line', { fallback: 'Source', namespace: 'constructor' })).toBe('Source');
+        expect(resolveLocalizedText(bundle, 'constructor')).toBeUndefined();
+        const own = JSON.parse('{"locale":"en","namespaces":{"__proto__":{"constructor":"Own"}}}') as LocaleBundle;
+        expect(resolveLocalizedText(own, 'constructor', { namespace: '__proto__' })).toBe('Own');
     });
 
     it('collects choice option label IDs as localizable text references', () => {
@@ -171,5 +188,22 @@ describe('localization', () => {
                 namespace: 'scene.intro',
             },
         ]);
+    });
+});
+
+
+describe('localization coverage identities', () => {
+    it('does not confuse colon-containing namespace and line ID pairs', () => {
+        const bundle: LocaleBundle = { locale: 'en', namespaces: { a: { 'b:c': 'Second' }, 'a:b': { c: 'First' } } };
+        const references = [{ lineId: 'c', namespace: 'a:b', path: [0], text: 'First' }];
+        expect(validateLocalizationCoverage(bundle, references).unused).toEqual([{ lineId: 'b:c', namespace: 'a' }]);
+    });
+
+    it('marks only the first actual fallback namespace as used and keeps a literal wildcard namespace independent', () => {
+        const bundle: LocaleBundle = { locale: 'en', namespaces: { '*': { other: 'Other' }, first: { id: 'First' }, second: { id: 'Second' } } };
+        const references = [{ lineId: 'id', path: [0], text: 'Fallback' }];
+        expect(resolveLocalizedText(bundle, 'id')).toBe('First');
+        expect(validateLocalizationCoverage(bundle, references).unused).toEqual([{ lineId: 'other', namespace: '*' }, { lineId: 'id', namespace: 'second' }]);
+        expect(validateLocalizationCoverage(bundle, [{ lineId: 'absent', path: [0], text: 'Source' }]).missing).toHaveLength(1);
     });
 });

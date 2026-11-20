@@ -13,6 +13,19 @@ import { createDefaultSystemState } from '../../types';
 import { WEATHER_PRESET_DEFAULTS, WeatherHandler } from '../WeatherHandler';
 
 describe('WeatherHandler', () => {
+    it('requires finite fades to settle while persistent particle motion remains capturable', () => {
+        const handler = new WeatherHandler(createDisplayManagerMock(), createStateManagerMock(), createEventBusMock());
+        handler.execute({ density: 1, fadeIn: 1000, preset: 'rain', type: 'weather' });
+        expect(handler.hasPendingFiniteEffects()).toBe(true);
+        handler.reset();
+        handler.execute({ density: 1, fadeIn: 0, preset: 'rain', type: 'weather' });
+        expect(handler.hasPendingFiniteEffects()).toBe(false);
+        handler.execute({ action: 'stop', fadeOut: 1000, id: 'rain', type: 'weather' });
+        expect(handler.hasPendingFiniteEffects()).toBe(true);
+        handler.reset();
+        expect(handler.hasPendingFiniteEffects()).toBe(false);
+    });
+
     it('starts built-in weather presets with their default effect id', () => {
         const display = createDisplayManagerMock();
         const events = createEventBusMock();

@@ -37,6 +37,9 @@ export interface OverlayManagerDeps {
     themeProvider: IThemeProvider;
 }
 
+type OverlayPresentation = { current: (root: Container) => boolean; layer: Container; roots: () => Container[] };
+const presentations = new WeakMap<object, OverlayPresentation>();
+
 export class OverlayManager {
     public config: Required<OverlayConfig>;
     public get focus(): PanelFocusManager {
@@ -53,15 +56,23 @@ export class OverlayManager {
     private _onBack: (() => void) | undefined;
     private _onConfirm: (() => void) | undefined;
     private _onNavigate: ((direction: NavigationDirection) => void) | undefined;
+    private acquirePlaybackPause: (() => () => void) | undefined;
+    private busy = 0;
     private container: Container | undefined;
     private readonly deps: OverlayManagerDeps;
     private panelContainer: Container | undefined;
     private panels: MenuPanel[] = [];
+    private releasePlaybackPause: (() => void) | undefined;
     private sceneLoadingText: Text | undefined;
 
     constructor(deps: OverlayManagerDeps) {
         this.deps = deps;
         this.config = this.deps.overlayConfigProvider.getConfig();
+        if (Object.getPrototypeOf(this) === OverlayManager.prototype) {
+            const layer = deps.overlayLayer;
+            const roots = () => [this.container, this.panelContainer].filter((root): root is Container => root !== undefined);
+            presentations.set(this, { current: root => this._isOpen && this.deps.overlayLayer === layer && roots().includes(root), layer, roots });
+        }
 
         const events = this.deps.events;
         events.on('menu:toggle', this.onMenuToggle);
@@ -69,11 +80,19 @@ export class OverlayManager {
         events.on('scene:loaded', this.onSceneLoaded);
     }
 
+    public acquireBusy(): () => void {
+        this.busy++;
+        let released = false;
+        return () => { if (!released) { released = true; this.busy = Math.max(0, this.busy - 1); } };
+    }
+
     public close() {
-        if (!this._isOpen) return;
+        if (!this._isOpen || this.busy > 0) return;
         this._isOpen = false;
         this.unsubscribeInput();
         this.clearAll();
+        this.releasePlaybackPause?.();
+        this.releasePlaybackPause = undefined;
     }
 
     public closePanel() {
@@ -83,7 +102,12 @@ export class OverlayManager {
         }
     }
 
+    public configurePlaybackPause(acquire: () => () => void): void {
+        this.acquirePlaybackPause = acquire;
+    }
+
     public destroy() {
+        this.busy = 0;
         this.close();
         const events = this.deps.events;
         events.off('menu:toggle', this.onMenuToggle);
@@ -97,6 +121,7 @@ export class OverlayManager {
 
     public open() {
         if (this._isOpen) return;
+        this.releasePlaybackPause = this.acquirePlaybackPause?.();
         this._isOpen = true;
         this.subscribeInput();
         this.showMainMenu();
@@ -123,6 +148,8 @@ export class OverlayManager {
     */
 
     public showPanel(panel: MenuPanel) {
+        if (this.busy > 0) return;
+        this.config = this.deps.overlayConfigProvider.getConfig();
         if (this.panelContainer) this.closePanel();
 
         if (this.container) this.container.visible = false;
@@ -161,6 +188,7 @@ export class OverlayManager {
         this.hideSceneLoading();
     }
     private handlePanelBack() {
+        if (this.busy > 0) return;
         this.closePanel();
         if (this.container) this.container.visible = true;
         this.rebuildMainMenuFocus();
@@ -185,6 +213,7 @@ export class OverlayManager {
 
     private showMainMenu() {
         this.clearAll();
+        this.config = this.deps.overlayConfigProvider.getConfig();
 
         const w = this.deps.display.width;
         const h = this.deps.display.height;
@@ -210,7 +239,7 @@ export class OverlayManager {
             text: 'PAUSED'
         });
         title.anchor.set(0.5);
-        title.position.set(w / 2, h * 0.15);
+        title.position.set(w / 2, 35);
         this.container.addChild(title);
 
         const buttons: { action: () => void; label: string; }[] = [];
@@ -222,14 +251,17 @@ export class OverlayManager {
         this._focus = new PanelFocusManager();
         this._focus.onBack = () => this.close();
 
-        const totalHeight = buttons.length * (this.config.buttonHeight + this.config.buttonSpacing);
-        let y = (h / 2) - (totalHeight / 2);
+        const menuConfig = { ...this.config };
+        menuConfig.buttonHeight = Math.min(menuConfig.buttonHeight, Math.max(24, (h - 140) / buttons.length - menuConfig.buttonSpacing));
+        menuConfig.fontSize = Math.min(menuConfig.fontSize, menuConfig.buttonHeight * 0.6);
+        const totalHeight = buttons.length * (menuConfig.buttonHeight + menuConfig.buttonSpacing);
+        let y = Math.max(95, (h / 2) - (totalHeight / 2));
 
         for (const { action, label } of buttons) {
-            const button = createButton(theme, this.config, { label, x: w / 2, y }, action);
+            const button = createButton(theme, menuConfig, { label, x: w / 2, y }, action);
             this.container.addChild(button);
-            registerFocusableButton(theme, this.config, this._focus, button, action);
-            y += this.config.buttonHeight + this.config.buttonSpacing;
+            registerFocusableButton(theme, menuConfig, this._focus, button, action);
+            y += menuConfig.buttonHeight + menuConfig.buttonSpacing;
         }
 
         this._focus.focusInitial(0);
@@ -238,6 +270,7 @@ export class OverlayManager {
 
     private showSceneLoading(sceneName: string) {
         this.hideSceneLoading();
+        this.config = this.deps.overlayConfigProvider.getConfig();
 
         const label = sceneName ? `Loading ${sceneName}...` : 'Loading...';
         const loadingText = new Text({
@@ -286,5 +319,20 @@ export class OverlayManager {
             this._onBack = undefined;
         }
         this._focus = undefined;
+    }
+}
+
+export function preserveOverlayPresentation(overlay: object, clear: () => void, owns: () => boolean): void {
+    const presentation = presentations.get(overlay);
+    if (!presentation) { if (owns()) clear(); return; }
+    const { layer } = presentation;
+    const roots = presentation.roots().filter(root => !root.destroyed && root.parent === layer);
+    try {
+        for (const root of roots) root.removeFromParent();
+        if (owns()) clear();
+    } finally {
+        for (const root of roots) {
+            if (!layer.destroyed && !root.destroyed && !root.parent && presentation.current(root)) layer.addChild(root);
+        }
     }
 }

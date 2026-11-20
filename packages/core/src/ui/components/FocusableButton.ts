@@ -10,7 +10,7 @@ export function registerFocusableButton(
     focus: PanelFocusManager,
     button: Container,
     action: () => void,
-    options?: { height?: number; width?: number; }
+    options?: { height?: number; onFocus?: () => void; width?: number; }
 ) {
     const cfg = overlayConfig;
     const background = button.children[0] as Graphics;
@@ -26,6 +26,7 @@ export function registerFocusableButton(
             background.stroke({ color: theme.borderColor, width: 2 });
         },
         focus: () => {
+            options?.onFocus?.();
             background.clear();
             background.roundRect(0, 0, width, height, 8);
             background.fill({ alpha: 1, color: cfg.buttonHoverColor });

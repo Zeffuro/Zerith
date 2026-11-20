@@ -2,23 +2,31 @@ import { isSceneFileEnvelope, parseSceneFile, validateScript } from '@zeffuro/ze
 
 import { executeProjectOpenAction } from '../store/actions/projectOpenActions';
 import { isRecord } from '../utils/typeGuards';
+import { isWriterScenePath } from './sceneDocuments/reader';
 
 export function applyAssetSelection(assetPath: string) {
     executeProjectOpenAction({ action: 'applyAssetSelection', assetPath });
 }
 
-export function applyMacrosFile(path: string, object: Record<string, unknown>) {
+export function applyMacrosFile(path: string, object: Record<string, unknown>, owns?: () => boolean) {
+    if (owns && !owns()) return;
     const keys = Object.keys(object).filter((key) => !key.startsWith('$') && Array.isArray(object[key]));
     const entries = keys
         .map((name) => ({ commands: validateScript(object[name] as unknown[]), name }))
         .toSorted((a, b) => a.name.localeCompare(b.name));
 
-    executeProjectOpenAction({ action: 'applyMacrosFile', entries, path });
+    if (owns && !owns()) return;
+    if (owns) executeProjectOpenAction({ action: 'applyMacrosFile', entries, path }, owns);
+    else executeProjectOpenAction({ action: 'applyMacrosFile', entries, path });
 }
 
-export function applyScriptFile(path: string, data: unknown) {
+export function applyScriptFile(path: string, data: unknown, owns?: () => boolean) {
+    if (owns && !owns()) return;
+    if (isWriterScenePath(path)) throw new Error('Writer scenes must be opened from their current source document.');
     const validScript = parseSceneFile(data).commands;
-    executeProjectOpenAction({ action: 'applyScriptFile', path, script: validScript });
+    if (owns && !owns()) return;
+    if (owns) executeProjectOpenAction({ action: 'applyScriptFile', path, script: validScript }, owns);
+    else executeProjectOpenAction({ action: 'applyScriptFile', path, script: validScript });
 }
 
 export function looksLikeMacrosObject(data: unknown): data is Record<string, unknown> {

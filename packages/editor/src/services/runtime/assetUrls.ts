@@ -4,30 +4,73 @@ import { fsReadBinaryFile } from '../fs';
 import { isTauriRuntime } from './runtimeEnvironment';
 
 type ObjectUrlEntry = {
+    paths: Set<string>;
     refCount: number;
     revokeOnRelease: boolean;
     url: string;
 };
 
+type PendingObjectUrl = {
+    owners: number;
+    promise: Promise<ObjectUrlEntry>;
+};
+
 let tauriCoreApiPromise: Promise<typeof import('@tauri-apps/api/core')> | undefined;
 
 const objectUrlEntriesByPath = new Map<string, ObjectUrlEntry>();
-const objectUrlPathsByUrl = new Map<string, string>();
+const objectUrlEntriesByUrl = new Map<string, ObjectUrlEntry>();
+
+export function createIsolatedProjectAssetResolver(projectPath: string): { dispose: () => void; resolve: AssetResolver } {
+    const loaded = new Map<string, Promise<string>>();
+    const objectUrls = new Set<string>();
+    let disposed = false;
+    const ensureCurrent = () => { if (disposed) throw new Error('The isolated asset check closed.'); };
+
+    return {
+        dispose: () => {
+            disposed = true;
+            loaded.clear();
+            for (const url of objectUrls) URL.revokeObjectURL(url);
+            objectUrls.clear();
+        },
+        resolve: async assetUrl => {
+            ensureCurrent();
+            const path = projectAssetPath(assetUrl, projectPath);
+            let result = loaded.get(path);
+            if (!result) {
+                result = fsReadBinaryFile(path).then(bytes => {
+                    ensureCurrent();
+                    const blob = assetBlob(bytes, path);
+                    if (shouldUseDataUrl(blob.type)) return blobToDataUrl(blob);
+                    const url = URL.createObjectURL(blob);
+                    objectUrls.add(url);
+                    return url;
+                });
+                loaded.set(path, result);
+            }
+            const url = await result;
+            ensureCurrent();
+            return url;
+        },
+    };
+}
 
 export function createProjectAssetResolver(projectPath: string): { dispose: () => void; resolve: AssetResolver } {
     const resolvedUrls: string[] = [];
+    const pendingObjectUrlsByPath = new Map<string, PendingObjectUrl>();
     let disposed = false;
 
     return {
         dispose: () => {
             disposed = true;
+            pendingObjectUrlsByPath.clear();
             for (const url of resolvedUrls) {
                 releaseEditorAssetUrl(url);
             }
             resolvedUrls.length = 0;
         },
         resolve: async (assetUrl: string) => {
-            const resolvedUrl = await resolveProjectAssetUrl(assetUrl, projectPath);
+            const resolvedUrl = await resolveAssetUrl(projectAssetPath(assetUrl, projectPath), pendingObjectUrlsByPath);
             if (disposed) {
                 releaseEditorAssetUrl(resolvedUrl);
                 return resolvedUrl;
@@ -39,14 +82,8 @@ export function createProjectAssetResolver(projectPath: string): { dispose: () =
 }
 
 export function releaseEditorAssetUrl(url: string): void {
-    const path = objectUrlPathsByUrl.get(url);
-    if (!path) return;
-
-    const entry = objectUrlEntriesByPath.get(path);
-    if (!entry) {
-        objectUrlPathsByUrl.delete(url);
-        return;
-    }
+    const entry = objectUrlEntriesByUrl.get(url);
+    if (!entry) return;
 
     entry.refCount -= 1;
     if (entry.refCount > 0) return;
@@ -54,55 +91,21 @@ export function releaseEditorAssetUrl(url: string): void {
     if (entry.revokeOnRelease) {
         URL.revokeObjectURL(entry.url);
     }
-    objectUrlEntriesByPath.delete(path);
-    objectUrlPathsByUrl.delete(entry.url);
+    for (const path of entry.paths) objectUrlEntriesByPath.delete(path);
+    objectUrlEntriesByUrl.delete(entry.url);
 }
 
 export async function resolveEditorAssetUrl(path: string): Promise<string> {
-    if (isExternallyLoadableAssetUrl(path)) {
-        return path;
-    }
-
-    if (isTauriRuntime()) {
-        const { convertFileSrc } = await getTauriCoreApi();
-        return convertFileSrc(path);
-    }
-
-    const existingEntry = objectUrlEntriesByPath.get(path);
-    if (existingEntry) {
-        existingEntry.refCount += 1;
-        return existingEntry.url;
-    }
-
-    const bytes = await fsReadBinaryFile(path);
-    const blobBytes = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    const mimeType = inferMimeType(path);
-    const blob = new Blob([blobBytes], { type: mimeType });
-    const useDataUrl = shouldUseDataUrl(mimeType);
-    const url = useDataUrl
-        ? await blobToDataUrl(blob)
-        : URL.createObjectURL(blob);
-    objectUrlEntriesByPath.set(path, { refCount: 1, revokeOnRelease: !useDataUrl, url });
-    objectUrlPathsByUrl.set(url, path);
-    return url;
+    return resolveAssetUrl(path);
 }
 
 export async function resolveProjectAssetUrl(assetUrl: string, projectPath: string): Promise<string> {
-    if (isExternallyLoadableAssetUrl(assetUrl)) {
-        return assetUrl;
-    }
+    return resolveEditorAssetUrl(projectAssetPath(assetUrl, projectPath));
+}
 
-    const decodedAssetUrl = decodeLocalAssetPath(assetUrl);
-    if (isAbsoluteDesktopPath(decodedAssetUrl)) {
-        return resolveEditorAssetUrl(decodedAssetUrl);
-    }
-
-    if (decodedAssetUrl === projectPath || decodedAssetUrl.startsWith(`${projectPath}/`)) {
-        return resolveEditorAssetUrl(decodedAssetUrl);
-    }
-
-    const slashPrefixedPath = decodedAssetUrl.startsWith('/') ? decodedAssetUrl : `/${decodedAssetUrl}`;
-    return resolveEditorAssetUrl(`${projectPath}${slashPrefixedPath}`);
+function assetBlob(bytes: Uint8Array, path: string): Blob {
+    const blobBytes = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    return new Blob([blobBytes], { type: inferMimeType(path) });
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -116,6 +119,27 @@ function blobToDataUrl(blob: Blob): Promise<string> {
         });
         reader.readAsDataURL(blob);
     });
+}
+
+async function createEditorAssetUrl(path: string, pendingOwners: () => number): Promise<ObjectUrlEntry> {
+    const bytes = await fsReadBinaryFile(path);
+    const publishedEntry = objectUrlEntriesByPath.get(path);
+    if (publishedEntry) {
+        publishedEntry.refCount += pendingOwners();
+        return publishedEntry;
+    }
+    const blob = assetBlob(bytes, path);
+    const useDataUrl = shouldUseDataUrl(blob.type);
+    const url = useDataUrl
+        ? await blobToDataUrl(blob)
+        : URL.createObjectURL(blob);
+    const entry = objectUrlEntriesByPath.get(path) ?? objectUrlEntriesByUrl.get(url)
+        ?? { paths: new Set<string>(), refCount: 0, revokeOnRelease: !useDataUrl, url };
+    entry.refCount += pendingOwners();
+    entry.paths.add(path);
+    objectUrlEntriesByPath.set(path, entry);
+    objectUrlEntriesByUrl.set(entry.url, entry);
+    return entry;
 }
 
 function decodeLocalAssetPath(assetUrl: string): string {
@@ -195,6 +219,63 @@ function isAbsoluteDesktopPath(path: string): boolean {
 function isExternallyLoadableAssetUrl(url: string): boolean {
     return /^(?:[a-z][a-z+.-]*:)?\/\//i.test(url)
         || /^(?:asset|blob|data|file):/i.test(url);
+}
+
+function projectAssetPath(assetUrl: string, projectPath: string): string {
+    if (isExternallyLoadableAssetUrl(assetUrl)) {
+        return assetUrl;
+    }
+
+    const decodedAssetUrl = decodeLocalAssetPath(assetUrl);
+    if (isAbsoluteDesktopPath(decodedAssetUrl)) {
+        return decodedAssetUrl;
+    }
+
+    if (decodedAssetUrl === projectPath || decodedAssetUrl.startsWith(`${projectPath}/`)) {
+        return decodedAssetUrl;
+    }
+
+    const slashPrefixedPath = decodedAssetUrl.startsWith('/') ? decodedAssetUrl : `/${decodedAssetUrl}`;
+    return `${projectPath}${slashPrefixedPath}`;
+}
+
+async function resolveAssetUrl(path: string, pendingByPath?: Map<string, PendingObjectUrl>): Promise<string> {
+    if (isExternallyLoadableAssetUrl(path)) {
+        return path;
+    }
+
+    if (isTauriRuntime()) {
+        const { convertFileSrc } = await getTauriCoreApi();
+        return convertFileSrc(path);
+    }
+
+    const existingEntry = objectUrlEntriesByPath.get(path);
+    if (existingEntry) {
+        existingEntry.refCount += 1;
+        return existingEntry.url;
+    }
+
+    // Pending reads belong to one runtime lifetime; a successor must not await retired work.
+    if (!pendingByPath) {
+        const entry = await createEditorAssetUrl(path, () => 1);
+        return entry.url;
+    }
+
+    let pending = pendingByPath.get(path);
+    if (pending) {
+        pending.owners += 1;
+    } else {
+        const request: PendingObjectUrl = {
+            owners: 1,
+            promise: createEditorAssetUrl(path, () => request.owners).finally(() => {
+                if (pendingByPath.get(path) === request) pendingByPath.delete(path);
+            }),
+        };
+        pendingByPath.set(path, request);
+        pending = request;
+    }
+    const entry = await pending.promise;
+    return entry.url;
 }
 
 function shouldUseDataUrl(mimeType: string): boolean {
