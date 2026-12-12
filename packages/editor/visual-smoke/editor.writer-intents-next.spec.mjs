@@ -96,7 +96,7 @@ test('drags exact raw command tokens across notation boundaries with undo, save,
     await openSource(page, root);
     expect(await text(page)).toBe(wrapped);
     await page.getByRole('button', { name: 'Timeline', exact: true }).click();
-    const destination = page.locator('[data-node-path="0"]').locator('..').locator(':scope > div').nth(2);
+    const destination = page.locator('[data-drop-path="0.onTrue"]');
     await page.locator('[data-node-path="1"]').dragTo(destination, { targetPosition: { x: 8, y: 2 } });
     await expect.poll(() => text(page)).toBe(original);
     await page.getByRole('button', { name: 'Source', exact: true }).click();

@@ -1,62 +1,59 @@
 import type { WorkbenchGet, WorkbenchSet, WorkbenchTab, WorkbenchTabsSlice } from '../types';
 
+import { isWriterScenePath } from '../../../services/sceneDocuments/reader';
+import { canonicalPathForComparison } from '../../../utils/pathComparison';
 import { useProjectStore } from '../../storeBootstrap';
 
 const LINKED_EDITOR_TAB_KINDS = new Set<WorkbenchTab['kind']>(['macros', 'script']);
 
 export function createWorkbenchTabsSlice(set: WorkbenchSet, get: WorkbenchGet): WorkbenchTabsSlice {
+    function closeTabs(removed: WorkbenchTab[], tabs: WorkbenchTab[], activeTabId?: string) {
+        const { projectGeneration, projectPath } = useProjectStore.getState();
+        const ownsProject = () => {
+            const current = useProjectStore.getState();
+            return current.projectGeneration === projectGeneration && current.projectPath === projectPath;
+        };
+        set({ activeTabId, tabs });
+        if (!ownsProject()) return;
+        clearLinkedEditorIfRemoved(removed, get().tabs);
+
+        // Writer documents retain their source after the editor tab closes.
+        const paths = new Set(removed.filter(tab => tab.dirty && !isWriterScenePath(tab.path)).map(tab => tab.path));
+        for (const path of paths) {
+            if (!ownsProject()) return;
+            const project = useProjectStore.getState();
+            if (project.activeFile && samePath(project.activeFile, path)) continue;
+            if (get().tabs.some(tab => tab.path === path && tab.dirty)) continue;
+            project.clearFileDirty(path);
+        }
+    }
+
     return {
         activeTab: () => {
             const s = get();
             return s.tabs.find((t: WorkbenchTab) => t.id === s.activeTabId);
         },
         activeTabId: undefined,
-        clearTabs: () =>
-            set((state) => {
-                clearLinkedEditorIfRemoved(state.tabs, []);
-                return { activeTabId: undefined, tabs: [] };
-            }),
-
-        closeOthers: (tabId) =>
-            set((state) => {
-                const keep = state.tabs.find((t: WorkbenchTab) => t.id === tabId);
-                if (!keep) return {};
-                const removedTabs = state.tabs.filter((tab) => tab.id !== tabId);
-                clearLinkedEditorIfRemoved(removedTabs, [keep]);
-                return { activeTabId: tabId, tabs: [keep] };
-            }),
-
-        closeTab: (tabId) =>
-            set((state) => {
-                const index = state.tabs.findIndex((t: WorkbenchTab) => t.id === tabId);
-                if (index === -1) return {};
-
-                const removedTab = state.tabs[index];
-                const nextTabs = state.tabs.filter((t: WorkbenchTab) => t.id !== tabId);
-                let nextActive = state.activeTabId;
-
-                if (state.activeTabId === tabId) {
-                    nextActive = nextTabs.length === 0 ? undefined : nextTabs[Math.max(0, index - 1)]?.id ?? nextTabs[0].id;
-                }
-
-                clearLinkedEditorIfRemoved([removedTab], nextTabs);
-
-                return { activeTabId: nextActive, tabs: nextTabs };
-            }),
-
-        closeToRight: (tabId) =>
-            set((state) => {
-                const index = state.tabs.findIndex((t: WorkbenchTab) => t.id === tabId);
-                if (index === -1) return {};
-                const nextTabs = state.tabs.slice(0, index + 1);
-                const removedTabs = state.tabs.slice(index + 1);
-                const activeStillExists = nextTabs.some((t: WorkbenchTab) => t.id === state.activeTabId);
-                clearLinkedEditorIfRemoved(removedTabs, nextTabs);
-                return {
-                    activeTabId: activeStillExists ? state.activeTabId : tabId,
-                    tabs: nextTabs,
-                };
-            }),
+        clearTabs: () => closeTabs(get().tabs, []),
+        closeOthers: (tabId) => {
+            const { tabs } = get();
+            const keep = tabs.find(tab => tab.id === tabId);
+            if (keep) closeTabs(tabs.filter(tab => tab.id !== tabId), [keep], tabId);
+        },
+        closeTab: (tabId) => {
+            const { activeTabId, tabs } = get();
+            const index = tabs.findIndex(tab => tab.id === tabId);
+            if (index === -1) return;
+            const kept = tabs.filter(tab => tab.id !== tabId);
+            closeTabs([tabs[index]], kept, activeTabId === tabId ? kept[Math.max(0, index - 1)]?.id : activeTabId);
+        },
+        closeToRight: (tabId) => {
+            const { activeTabId, tabs } = get();
+            const index = tabs.findIndex(tab => tab.id === tabId);
+            if (index === -1) return;
+            const kept = tabs.slice(0, index + 1);
+            closeTabs(tabs.slice(index + 1), kept, kept.some(tab => tab.id === activeTabId) ? activeTabId : tabId);
+        },
         openOrFocusTab: (tab) =>
             set((state) => {
                 const loadedTab = { ...tab, savedTextContent: tab.savedTextContent ?? tab.textContent };
@@ -153,12 +150,8 @@ function isLinkedEditorTab(tab: WorkbenchTab): boolean {
     return LINKED_EDITOR_TAB_KINDS.has(tab.kind);
 }
 
-function normalizePath(path: string): string {
-    return path.replaceAll('\\', '/').replace(/\/+$/u, '').toLowerCase();
-}
-
 function samePath(left: string, right: string): boolean {
-    return normalizePath(left) === normalizePath(right);
+    return canonicalPathForComparison(left) === canonicalPathForComparison(right);
 }
 
 function tabKey(kind: WorkbenchTab['kind'], path: string) {

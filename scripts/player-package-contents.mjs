@@ -23,6 +23,16 @@ const requiredFiles = [
     'LICENSE',
 ];
 
+export function readPackedPackage(stdout, name) {
+    const report = JSON.parse(stdout);
+    // npm 12 keys pack results by package name. Earlier versions return an array.
+    const entry = Array.isArray(report) ? report[0] : report?.[name];
+    if (Object.keys(report ?? {}).length !== 1 || entry?.name !== name || !Array.isArray(entry?.files)) {
+        throw new Error(`Expected one npm pack file list for ${name}.`);
+    }
+    return entry;
+}
+
 export async function inspectPlayerPackage(directory) {
     try {
         const manifest = JSON.parse(await readFile(path.join(directory, 'package.json'), 'utf8'));
@@ -41,11 +51,7 @@ export async function inspectPlayerPackage(directory) {
             : spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts', '--offline'], packOptions(directory));
         if (result.error) throw result.error;
         if (result.status !== 0) throw new Error(result.stderr.trim() || `npm pack exited with ${result.status}.`);
-        const packages = JSON.parse(result.stdout);
-        if (!Array.isArray(packages) || packages.length !== 1 || !Array.isArray(packages[0].files)) {
-            throw new Error('npm pack did not return one package file list.');
-        }
-        const files = packages[0].files.map((file) => file.path);
+        const files = readPackedPackage(result.stdout, manifest.name).files.map((file) => file.path);
         if (files.some((file) => typeof file !== 'string')) throw new Error('npm pack returned an invalid file path.');
         const packed = new Set(files);
         const missing = [...expected].filter((file) => !packed.has(file)).sort();

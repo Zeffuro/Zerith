@@ -22,6 +22,8 @@ Static web player and export CLI for Zerith visual novel projects.
 ## Editor export
 
 - The editor `File > Export Game...` menu opens an in-editor dialog with target, base, output, and zip options.
+- **Check project** in the export dialog inspects saved files. On the command line, run `npm run build:game -- --game=games/the-last-table --check` for the JSON report.
+- Web exports include `export-receipt.json` with SHA-256 hashes for source files and the web payload. Desktop exports include it inside `game.zpack` and write `desktop-export-receipt.json` beside the executable with SHA-256 hashes and sizes for both files.
 - Itch preset in the dialog enforces `base=./` and enables zip for HTML5 upload compatibility.
 - Export logs are written to the Console panel so you can inspect build output without leaving the editor.
 - Web exports use the shared compiler and player template.
@@ -75,7 +77,25 @@ Default browser saves now use a namespace derived from the manifest's stable
 `id`, falling back to its title. Disabling menus keeps that namespace. Existing
 unscoped browser saves remain stored but are not automatically assigned to a game.
 A custom storage provider can retain an earlier namespace. Desktop save keys
-keep their existing per-game namespace.
+keep their existing per-game namespace. Browser and desktop Players try lossless
+compression to keep a numbered slot's rollback history when a normal write
+reaches the storage quota. A compressed slot requires a Player build with
+compression support.
+
+`game.json` can declare one `backgroundAssetMove` with `scene`, `commandIndex`,
+`from`, `to`, `sha256` and `version`. The record describes a top-level background
+command. Version 1 uses `commandIndex: 0` for the opening command in a
+single-scene project. Version 2 uses the zero-based index of a later command. The new
+`/assets/` path keeps the same extension and bytes, up to 32 MiB. Use the
+destination file's lowercase SHA-256 and keep the game's `id` stable.
+Compatible schema 3 saves load with their rollback history and keep the original
+slot until the player saves again. Version 2 can also restore a later background
+carried to an earlier line or another scene by an authored `goto` or `jump`,
+including when a verified `for` or `while` continuation is still queued.
+When moving the base image, update its exact keys in the locale image profiles
+to the new authored path and keep their targets. To move only a translated
+image, update its profile value. Saves use the authored path and resolve the
+image for the selected language on Load and History restore.
 
 
 Player menu appearance can be authored in `engine.config.json` under `player`.

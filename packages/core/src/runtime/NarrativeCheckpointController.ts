@@ -9,11 +9,13 @@ import { AnimationManager } from '../managers/AnimationManager';
 import { getBuiltinStoryAudioCheckpoint } from '../managers/audio/StoryAudioCheckpoint';
 import { FlowManager } from '../managers/FlowManager';
 import { builtinCheckpointSupport, captureBuiltinCheckpointSupport, isBuiltinCheckpointSupportCurrent } from './builtinCheckpointSupport';
+import { hasActiveEngineRestore } from './engineRestoreOperation';
 import { captureEngineCheckpointEnvironment } from './engineRestoreOwnership';
 import { captureNativeExecutionRunIdentity } from './executionRun';
-import { captureJointFlowHandlers } from './jointRestoreRegistry';
+import { captureJointFlowHandlers, jointRestoreParticipants } from './jointRestoreRegistry';
 import { captureNarrativeSnapshot } from './narrativeRestoreRegistry';
 import { nativeCheckpointBindings } from './nativeCheckpointBindings';
+import { createOwnedCheckpointExport } from './ownedContinuation';
 import { packPortableRollbackSuffix } from './portableRollbackSuffix';
 import { restoreNarrativeCheckpoint } from './restoreNarrativeCheckpoint';
 import { RuntimeCheckpointHistory } from './runtimeCheckpointHistory';
@@ -33,7 +35,7 @@ const controllers = new WeakMap<object, NarrativeCheckpointController>();
 
 export class NarrativeCheckpointController {
     get unavailableReason(): string | undefined { return this.#reason; }
-    #anchor: RuntimeCheckpointHandle | undefined;
+    #anchor: { handle: RuntimeCheckpointHandle; replayCurrent: (() => boolean) | undefined } | undefined;
     #destroyed = false;
     #engine: Engine;
     #environment: Readonly<{ current: () => boolean }> | undefined;
@@ -53,7 +55,7 @@ export class NarrativeCheckpointController {
         this.#history = new RuntimeCheckpointHistory({
             capture: () => captureSource.call(flow),
             current: handle => currentSource.call(flow, handle),
-            materialize: handle => materializeSource.call(flow, handle),
+            materialize: (handle, exportBatch) => materializeSource.call(flow, handle, exportBatch),
             release: handle => { releaseSource.call(flow, handle); },
             stats: () => sourceStats.call(flow),
         });
@@ -67,13 +69,13 @@ export class NarrativeCheckpointController {
         const environment = this.#captureEnvironment();
         this.#history.commitImport(token, sources);
         this.#cancelRetry(); this.#environment = environment; this.#lastContext = undefined; this.#seen = new WeakSet();
-        this.#anchor = this.#history.list().at(-1)?.handle; this.#reason = undefined;
+        this.#setAnchor(this.#history.list().at(-1)?.handle); this.#reason = undefined;
     }
 
     backTarget(): RuntimeCheckpointHandle | undefined {
         const entries = this.list();
         const anchor = this.#anchor;
-        if (anchor) return entries[entries.findIndex(entry => entry.handle === anchor) - 1]?.handle;
+        if (anchor) return entries[entries.findIndex(entry => entry.handle === anchor.handle) - 1]?.handle;
         const offset = this.#lastContext && this.#lastContext === this.#engine.flow.currentPresentationContext ? 2 : 1;
         return entries.at(-offset)?.handle;
     }
@@ -132,23 +134,30 @@ export class NarrativeCheckpointController {
         this.clear();
     }
 
-    exportSuffix(primary: MaterializedRollbackFrame, owns: () => boolean): PortableRollbackSuffix | undefined {
+    exportSuffix(primary: MaterializedRollbackFrame, owns: () => boolean, requireComplete = false): PortableRollbackSuffix | undefined {
         this.#pruneEnvironment();
         const engine = this.#engine, flow = engine.flow;
-        if (this.#destroyed || this.#restore || !flow.currentPresentationSettled || flow.isRestoringPresentation || !nativeCheckpointBindings(engine) || !owns()) return;
+        if (this.#destroyed || this.#restore || !flow.currentPresentationSettled || !nativeCheckpointBindings(engine) || !owns()) return;
         if (!(engine.animations instanceof AnimationManager) || Object.hasOwn(engine.animations, 'hasPendingFiniteEffects') || finiteEffects.call(engine.animations)
             || captureJointFlowHandlers(flow).some(([, handler]) => (handler instanceof SpriteHandler || handler instanceof WeatherHandler) && handler.hasPendingFiniteEffects())) return;
         const entries = this.#history.list();
-        if (entries.at(-1)?.handle === this.#anchor || (this.#lastContext && this.#lastContext === flow.currentPresentationContext)) entries.pop();
-        const frames = entries.slice(-15).map(entry => this.#history.materialize(entry.handle, owns) as MaterializedRollbackFrame);
+        const anchor = this.#anchor;
+        const atAnchor = !!anchor && entries.at(-1)?.handle === anchor.handle;
+        // A replayed choice stays active while it waits for input.
+        if (flow.isRestoringPresentation && (!atAnchor || hasActiveEngineRestore(engine) || !anchor.replayCurrent?.())) return;
+        if (atAnchor || (this.#lastContext && this.#lastContext === flow.currentPresentationContext)) entries.pop();
+        if (requireComplete && entries.length > 15) return;
+        const exportBatch = createOwnedCheckpointExport();
+        const frames = entries.slice(-15).map(entry => this.#history.materialize(entry.handle, owns, exportBatch) as MaterializedRollbackFrame);
         const suffix = packPortableRollbackSuffix([...frames, primary]);
         if (!owns()) throw new Error('Narrative save ownership changed while exporting checkpoints.');
+        if (requireComplete && suffix?.frames.length !== frames.length + 1) return;
         return suffix;
     }
 
     list() { this.#pruneEnvironment(); return this.#history.list(); }
 
-    prepareSuffixImport(suffix: PortableRollbackSuffix): object {
+    prepareSuffixImport(suffix: PortableRollbackSuffix): Readonly<{ current: () => boolean }> {
         if (this.#destroyed) throw new Error('Checkpoint history is closed.');
         return this.#history.prepareImport(suffix.frames.map(frame => ({ metadata: frame.metadata, payload: frame.payload,
             resources: frame.resources, scene: suffix.sources[frame.source].scene })));
@@ -180,7 +189,7 @@ export class NarrativeCheckpointController {
             previous?.abort();
             const frame = this.#history.read(handle, owns);
             const restored = await restoreNarrativeCheckpoint(this.#engine, frame, owns, controller.signal, () => {
-                this.#history.discardAfter(handle); this.#anchor = handle;
+                this.#history.discardAfter(handle); this.#setAnchor(handle);
             }, restart);
             if (!restored) {
                 if (owns()) this.#engine.events.emit('checkpoint:changed');
@@ -217,7 +226,7 @@ export class NarrativeCheckpointController {
     #onExecution = () => {
         if (this.#retry !== undefined && (!nativeCheckpointBindings(this.#engine) || !revealedSource.call(this.#engine.flow))) this.#cancelRetry();
         if (this.#restore || this.#engine.flow.isRestoringPresentation || !this.#anchor) return;
-        try { this.#history.discardAfter(this.#anchor); } catch { /* Source replacement already retired this branch. */ }
+        try { this.#history.discardAfter(this.#anchor.handle); } catch { /* Source replacement already retired this branch. */ }
         this.#anchor = undefined;
     };
 
@@ -247,22 +256,27 @@ export class NarrativeCheckpointController {
         this.#seen = new WeakSet();
         this.cancelRestore();
     }
+
+    #setAnchor(handle: RuntimeCheckpointHandle | undefined): void {
+        const { flow, scenes } = this.#engine;
+        this.#anchor = handle && { handle, replayCurrent: jointRestoreParticipants(scenes, flow).flow.captureCheckpointReplay() };
+    }
 }
 
 const exportSuffix = Object.getOwnPropertyDescriptor(NarrativeCheckpointController.prototype, 'exportSuffix')!.value as NarrativeCheckpointController['exportSuffix'];
 const prepareSuffixImport = Object.getOwnPropertyDescriptor(NarrativeCheckpointController.prototype, 'prepareSuffixImport')!.value as NarrativeCheckpointController['prepareSuffixImport'];
 const adoptSuffixImport = Object.getOwnPropertyDescriptor(NarrativeCheckpointController.prototype, 'adoptSuffixImport')!.value as NarrativeCheckpointController['adoptSuffixImport'];
 
-export function exportEngineRollbackSuffix(engine: object, primary: MaterializedRollbackFrame, owns: () => boolean): PortableRollbackSuffix | undefined {
+export function exportEngineRollbackSuffix(engine: object, primary: MaterializedRollbackFrame, owns: () => boolean, requireComplete = false): PortableRollbackSuffix | undefined {
     const controller = controllers.get(engine);
-    return controller ? exportSuffix.call(controller, primary, owns) : undefined;
+    return controller ? exportSuffix.call(controller, primary, owns, requireComplete) : undefined;
 }
 
-export function prepareEngineRollbackSuffix(engine: object, suffix: PortableRollbackSuffix): (sources: readonly object[]) => void {
+export function prepareEngineRollbackSuffix(engine: object, suffix: PortableRollbackSuffix) {
     const controller = controllers.get(engine);
     if (!controller) throw new Error('Native checkpoint history is unavailable.');
     const token = prepareSuffixImport.call(controller, suffix);
-    return sources => { adoptSuffixImport.call(controller, token, sources); };
+    return { current: token.current, install: (sources: readonly object[]) => { adoptSuffixImport.call(controller, token, sources); } };
 }
 
 export function releaseRollbackSources(flow: object, sources: readonly object[]): void {

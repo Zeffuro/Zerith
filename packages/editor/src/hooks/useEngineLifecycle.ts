@@ -18,11 +18,11 @@ export function useEngineLifecycle({
     localizationReloadKey,
     manifest,
     playbackRequestIdReference,
+    previewRevision,
     projectDataReference,
     projectPath,
     scriptReference,
     setPreviewLogCaptureEnabled,
-    treeRevision,
 }: {
     activeFileReference: RefObject<string | undefined>;
     canvasReference: RefObject<HTMLCanvasElement | null>;
@@ -30,19 +30,19 @@ export function useEngineLifecycle({
     localizationReloadKey: string;
     manifest: GameManifest | undefined;
     playbackRequestIdReference: WritableReference<number>;
+    previewRevision: number;
     projectDataReference: WritableReference<EngineLifecycleProjectData>;
     projectPath: string | undefined;
     scriptReference: WritableReference<Script>;
     setPreviewLogCaptureEnabled: (enabled: boolean) => void;
-    treeRevision: number;
 }) {
-    const reloadToken = useSceneHotReload({ manifest, projectPath, treeRevision });
+    const reloadToken = useSceneHotReload({ manifest, previewRevision, projectPath });
     const characters = useProjectStore(state => state.characters);
     const macros = useProjectStore(state => state.macros);
     const projectGeneration = useProjectStore(state => state.projectGeneration);
-    const voiceTreeRevision = manifest?.voiceMatching ? treeRevision : undefined;
-    const { key: canvasKey } = useMemo(() => ({ characters, key: crypto.randomUUID(), localizationReloadKey, macros, manifest, projectGeneration, projectPath, reloadToken, voiceTreeRevision }),
-        [characters, localizationReloadKey, macros, manifest, projectGeneration, projectPath, reloadToken, voiceTreeRevision]);
+    const voicePreviewRevision = manifest?.voiceMatching ? previewRevision : undefined;
+    const { key: canvasKey } = useMemo(() => ({ characters, key: crypto.randomUUID(), localizationReloadKey, macros, manifest, projectGeneration, projectPath, reloadToken, voicePreviewRevision }),
+        [characters, localizationReloadKey, macros, manifest, projectGeneration, projectPath, reloadToken, voicePreviewRevision]);
 
     const engineReference = useEngineBootstrap({
         activeFileReference,

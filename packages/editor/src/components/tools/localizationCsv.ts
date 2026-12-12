@@ -31,9 +31,10 @@ export function applyLocalizationCsvReview(
 }
 
 export function createLocalizationCsv(document: LocalizationRoundTripDocument): string {
-    const records = document.entries.map(entry => [
-        document.locale, entry.namespace, entry.lineId, entry.kind, entry.sourceText, entry.value, entry.status,
-    ].map(value => encodeLiteral(value)).concat(literalEncoding));
+    const records = document.entries.map(entry => {
+        const fields = [document.locale, entry.namespace, entry.lineId, entry.kind, entry.sourceText, entry.value, entry.status];
+        return [...fields.map(value => encodeLiteral(value)), literalEncoding];
+    });
     return [headers, ...records].map(record => record.map(value => quoteCell(value)).join(',')).join('\r\n') + '\r\n';
 }
 

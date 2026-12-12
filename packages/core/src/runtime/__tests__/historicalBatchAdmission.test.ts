@@ -14,7 +14,7 @@ import { stageHistoricalCheckpointSources } from '../historicalCheckpointSources
 import { attachJointHistoricalCheckpointSources, commitJointModelRestore, prepareJointModelRestore } from '../jointModelRestore';
 import { jointRestoreParticipants } from '../jointRestoreRegistry';
 import { freezeOwned } from '../ownedContent';
-import { admitOwnedContinuationBatch, ownedContinuationRecord } from '../ownedContinuation';
+import { admitOwnedContinuationBatch, ownedContinuationRecord, stageOwnedContinuationBatch } from '../ownedContinuation';
 
 const line = (text: string) => ({ lineId: text, speaker: '', text, type: 'dialogue' });
 async function fixture(scenesInput?: Record<string, Script>, templates: Record<string, Script> = {}) {
@@ -60,6 +60,97 @@ function batch(h: Awaited<ReturnType<typeof fixture>>, input: HistoricalCheckpoi
 }
 
 describe('synchronous historical batch admission', () => {
+    it('reuses the detached stock layout while validating and owning each dynamic frame', async () => {
+        const h = await fixture(), first = h.flow.captureSaveContinuation();
+        await h.flow.playNext();
+        const second = h.flow.captureSaveContinuation();
+        second.injectedCommands = [{ key: 'probe', type: 'set', value: 1 }];
+        second.provenance!.injected = [unknownProvenance('test')];
+        const input = pooled([{ continuation: first, scene: 'A' }, { continuation: second, scene: 'A' }]);
+        const admit = stageOwnedContinuationBatch(input);
+        input.sources[0].runtimeScript[0].command.text = 'Modified outside the batch';
+        input.frames[1].continuation.injectedCommands[0].value = 2;
+        const catalog = jointRestoreParticipants(h.scenes, h.flow).scene.catalog()!;
+        const [left, right] = admit(catalog, true).map(token => ownedContinuationRecord(token));
+        expect(right.layout).toBe(left.layout);
+        expect(right.origins).toBe(left.origins);
+        expect(right.layout[0].command.text).toBe('First');
+        expect(right.queue.entries()[0].command.value).toBe(1);
+        expect(right.replay?.command.text).toBe('Second');
+    });
+
+    it('does not lend the staged snapshot to a writer replaced during source discovery', async () => {
+        const h = await fixture(), continuation = h.flow.captureSaveContinuation();
+        const input = pooled([{ continuation, scene: 'A' }, { continuation, scene: 'A' }]);
+        const define = Object.defineProperty;
+        let called = false;
+        const tamper: typeof define = (target, key, descriptor) => {
+            called = true;
+            return define(target, key, key === 'runtimeScript' ? { ...descriptor, value: [] } : descriptor);
+        };
+        input.sources[0] = new Proxy(input.sources[0], {
+            getOwnPropertyDescriptor(target, key) {
+                if (key === 'runtimeScript') Object.defineProperty = tamper;
+                return Reflect.getOwnPropertyDescriptor(target, key);
+            },
+        });
+        let admit: ReturnType<typeof stageOwnedContinuationBatch>;
+        try { admit = stageOwnedContinuationBatch(input); } finally { Object.defineProperty = define; }
+        const catalog = jointRestoreParticipants(h.scenes, h.flow).scene.catalog()!;
+        expect(called).toBe(false);
+        const [first, second] = admit(catalog, true).map(token => ownedContinuationRecord(token));
+        expect(second.origins).toBe(first.origins);
+        expect(second.layout[0].command.text).toBe('First');
+    });
+
+    it('preserves the ordering of verified provenance keys on each shared frame', async () => {
+        const h = await fixture(), first = h.flow.captureSaveContinuation();
+        first.runtimeScript.push({ command: { type: 'plugin.payload' }, kind: 'injected' });
+        const unknown = unknownProvenance('test');
+        first.provenance!.runtime.push(unknown);
+        const second = structuredClone(first);
+        const reordered = Object.fromEntries(Object.entries(unknown).toReversed()) as typeof unknown;
+        second.provenance!.runtime[second.runtimeScript.length - 1] = reordered;
+        const catalog = jointRestoreParticipants(h.scenes, h.flow).scene.catalog()!;
+        const admit = stageOwnedContinuationBatch(pooled([{ continuation: first, scene: 'A' }, { continuation: second, scene: 'A' }]));
+        const [left, right] = admit(catalog, true).map(token => ownedContinuationRecord(token));
+        expect(right.layout).toBe(left.layout);
+        expect(JSON.stringify(left.origins.at(-1))).toBe(JSON.stringify(unknown));
+        expect(JSON.stringify(right.origins.at(-1))).toBe(JSON.stringify(reordered));
+    });
+
+    it('charges a warmed layout against every combined structural budget', async () => {
+        const h = await fixture({ A: [line('First'), { data: Array.from({ length: 65_000 }, () => 0), type: 'plugin.payload' }] });
+        const first = h.flow.captureSaveContinuation(), oversized = structuredClone(first);
+        oversized.injectedCommands = [{ data: Array.from({ length: 140_000 }, () => 0), type: 'plugin.payload' }];
+        oversized.provenance!.injected = [unknownProvenance('test')];
+        const catalog = jointRestoreParticipants(h.scenes, h.flow).scene.catalog()!;
+        const normal = [{ continuation: first, scene: 'A' }, { continuation: first, scene: 'A' }];
+        const [left, right] = stageOwnedContinuationBatch(pooled(normal))(catalog, true).map(token => ownedContinuationRecord(token));
+        expect(right.origins).toBe(left.origins);
+        const batch = stageOwnedContinuationBatch(pooled([...normal, { continuation: oversized, scene: 'A' }]));
+        expect(() => batch(catalog, false)).toThrow('Owned continuation primary JSON is invalid.');
+    });
+
+    it('uses the full frame path when serialization hooks change during admission', async () => {
+        const h = await fixture(), continuation = h.flow.captureSaveContinuation();
+        const admit = stageOwnedContinuationBatch(pooled([{ continuation, scene: 'A' }, { continuation, scene: 'A' }]));
+        const catalog = jointRestoreParticipants(h.scenes, h.flow).scene.catalog()!;
+        const read = catalog.read.bind(catalog);
+        const hook = vi.fn(Reflect.get(Object.prototype, 'valueOf'));
+        vi.spyOn(catalog, 'read').mockImplementation(unit => {
+            if (!Object.hasOwn(Object.prototype, 'toJSON')) Object.defineProperty(Object.prototype, 'toJSON', { configurable: true, value: hook });
+            return read(unit);
+        });
+        let tokens: ReturnType<typeof admit>;
+        try { tokens = admit(catalog, true); } finally { Reflect.deleteProperty(Object.prototype, 'toJSON'); }
+        const [first, second] = tokens.map(token => ownedContinuationRecord(token));
+        expect(hook).toHaveBeenCalled();
+        expect(second.layout).toBe(first.layout);
+        expect(second.origins).not.toBe(first.origins);
+        expect(second.origins).toEqual(first.origins);
+    });
+
     it('validates one root freshly while preserving sixteen replay occurrences', async () => {
         const h = await fixture({ A: Array.from({ length: 250 }, (_, index) => line('Line ' + index)) }), points = [];
         for (let index = 0; index < 16; index++) {

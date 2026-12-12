@@ -22,12 +22,13 @@ for (const crate of ['glib', 'tauri-plugin-opener']) {
     console.log(`${crate} ${provenance.version}: upstream files and scoped patches verified`);
 }
 
-for (const manifest of ['packages/editor/src-tauri', 'packages/player/desktop-shell']) {
-    assert.match(read(`${manifest}/Cargo.toml`), /glib = \{ path = "\.\.\/\.\.\/\.\.\/vendor\/glib" \}/u);
+for (const manifest of ['packages/editor/src-tauri', 'packages/player/desktop-shell', 'vendor/glib/tests/security']) {
     const glib = read(`${manifest}/Cargo.lock`).split('[[package]]')
-        .find((block) => /^name = "glib"$/mu.test(block));
-    assert.ok(glib, `${manifest}: GLib lock entry`);
-    assert.doesNotMatch(glib, /^source = /mu, `${manifest}: use the patched local GLib`);
+        .filter((block) => /^name = "glib"$/mu.test(block));
+    assert.equal(glib.length, 1, `${manifest}: expected one GLib version`);
+    assert.match(glib[0], /^version = "0\.22\.11"$/mu, `${manifest}: expected the tested GLib release`);
+    assert.match(glib[0], /^source = "registry\+https:\/\/github\.com\/rust-lang\/crates\.io-index"$/mu);
+    assert.match(glib[0], /^checksum = "c9c4cbf1972a07741ae5ce9b23a582a90efc69745fc713f8b037b8d962f604da"$/mu);
 }
 const editorLock = read('packages/editor/src-tauri/Cargo.lock');
 assert.match(read('packages/editor/src-tauri/Cargo.toml'), /tauri-plugin-opener = \{ path = "\.\.\/\.\.\/\.\.\/vendor\/tauri-plugin-opener" \}/u);
@@ -37,4 +38,4 @@ for (const retired of ['zbus_names', 'zvariant', 'zvariant_derive']) {
 const opener = editorLock.split('[[package]]').find((block) => /^name = "tauri-plugin-opener"$/mu.test(block));
 assert.ok(opener);
 assert.doesNotMatch(opener, /^source = /mu, 'use the maintained local opener');
-console.log('Both native manifests select the patches; retired DBus crates are absent.');
+console.log('Both apps use the tested upstream GLib. The editor uses the local opener without retired DBus crates.');

@@ -90,7 +90,8 @@ test('a branch position requires its command to be selected', async ({ page }) =
 });
 
 test('waits for a running transition before enabling placement', async ({ page }) => {
-    await startScene(page, [show, { ...move, duration: 3 }, line]);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await startScene(page, [show, { ...move, duration: 2000 }, line]);
     await expect.poll(async () => (await state(page)).busy).toBe(true);
     await expect(page.getByRole('button', { name: 'Place characters', exact: true })).toBeDisabled();
     await enter(page);

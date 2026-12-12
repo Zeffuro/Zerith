@@ -4,9 +4,11 @@ import type { MacroEntry } from '../project/types';
 
 import { runProjectOpenContentMigration } from '../../services/contentMigrationRun';
 import { chooseProjectOpenTarget, confirmEditorAction } from '../../services/editorDialogs';
+import { fsReadDirectory } from '../../services/fs';
 import { browserFsAdapter } from '../../services/fs/browserFsAdapter';
 import { isTauriRuntime } from '../../services/runtime/runtimeEnvironment';
 import { openProjectInNewEditorWindow } from '../../services/runtime/windowControls';
+import { ASSET_REFACTOR_DIRECTORY } from '../../services/savedProjectInventory';
 import { normalizePathForComparison } from '../../utils/pathComparison';
 import { type PreparedProject, prepareProjectOpen, projectRootFromManifestPath } from '../project/projectPreparation';
 import { useProjectStore, useScriptStore } from '../storeBootstrap';
@@ -116,7 +118,20 @@ export async function executeOpenProjectInCurrentWindow(
     let prepared: PreparedProject | undefined;
     const prepare = async () => {
         try {
-            prepared = await prepareProjectOpen(manifestPath);
+            try {
+                prepared = await prepareProjectOpen(manifestPath);
+            } catch (error) {
+                if (!isTauriRuntime() || !ownsSession()) throw error;
+                const entries = await fsReadDirectory(nextProjectPath).catch(() => []);
+                if (!ownsSession()) return false;
+                if (!entries.some(entry => entry.name === ASSET_REFACTOR_DIRECTORY && entry.isDirectory && !entry.isSymlink)) throw error;
+                const { promptPendingAssetRefactor } = await import('../../services/assetRefactorActions');
+                if (!ownsSession()) return false;
+                const recovery = await promptPendingAssetRefactor(nextProjectPath, ownsSession);
+                if (recovery === 'none') throw error;
+                if (recovery === 'cancelled' || !ownsSession()) return false;
+                prepared = await prepareProjectOpen(manifestPath);
+            }
             return ownsSession();
         } catch (error) {
             if (ownsSession()) useEditorStore.getState().announceOperationStatus(`Could not open project: ${formatError(error)}`, 'error');

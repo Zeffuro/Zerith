@@ -75,11 +75,6 @@ export function useTimelineSearch(rootNodes: PluginNode[], typeFilter: string) {
             setSelectedNode(activeMatchPath[0]);
         }
 
-        const selector = `[data-node-path="${activeMatchPath.join('.')}"]`;
-        const element = document.querySelector(selector);
-        if (element && 'scrollIntoView' in element) {
-            (element as HTMLElement).scrollIntoView({ block: 'nearest' });
-        }
     }, [activeMatchPath, setSelectedNodePath, setSelectedNode, setSelectedNodePaths, setSelectionAnchorPath]);
 
     const goToNextMatch = useCallback(() => {

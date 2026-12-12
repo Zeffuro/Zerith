@@ -1,14 +1,13 @@
 import type { GameManifest, Script } from '@zeffuro/zerith-core/types';
 
-import { admitSavedCatalog, normalizeDialogueVoiceAttachment } from '@zeffuro/zerith-core';
+import { normalizeDialogueVoiceAttachment } from '@zeffuro/zerith-core';
 import { dialogueCueAssets } from '@zeffuro/zerith-core/utils/ContentCompiler';
 import { resolveLocalizedText } from '@zeffuro/zerith-core/utils/Localization';
+import { inspectSavedRoutes } from '@zeffuro/zerith-core/utils/ReleaseReadiness';
 
 import type { fsReadDirectory } from './fs';
 import type { ProjectValidationLocaleReport, ProjectValidationScene } from './projectValidationReport';
 import type { ReachableChoiceTraversal, ReachedTraversalCommand, TraversalAddress } from './reachableChoiceTraversal';
-
-import { analyzeReachableChoices } from './reachableChoiceTraversal';
 
 export type ProjectValidationReachability =
     | { assetCoverage: 'checked' | 'incomplete'; issues: readonly ProjectValidationReachabilityIssue[];
@@ -38,19 +37,9 @@ export async function createProjectValidationReachability({
     const startScene = manifest.startScene ?? 'intro';
     const unavailable = (reason: string): ProjectValidationReachability => ({ reason, startScene, status: 'unavailable' });
     if (sourceError) return unavailable(sourceError);
-    if (declaresRuntimePlugins(manifest)) return unavailable('Declared runtime plugins can change command behavior.');
-
-    let catalog: ReturnType<typeof admitSavedCatalog>;
-    try {
-        catalog = admitSavedCatalog(Object.fromEntries(scenes.map(({ commands, sceneName }) => [sceneName, commands])), macros);
-    } catch (error) {
-        return unavailable(`Player could not validate the saved scenes and macros. ${error instanceof Error ? error.message : String(error)}`);
-    }
-
-    const traversal = analyzeReachableChoices({
-        scenes: scenes.map(({ sceneName }) => ({ commands: catalog[sceneName], sceneName })),
-        startScene,
-    });
+    const inspection = inspectSavedRoutes(manifest, Object.fromEntries(scenes.map(({ commands, sceneName }) => [sceneName, commands])), macros);
+    if (inspection.status === 'unavailable') return unavailable(inspection.reason);
+    const { catalog, traversal } = inspection;
     const namespaces = new Map(scenes.map(({ localeNamespace, sceneName }) => [sceneName, localeNamespace?.trim() || `scene.${sceneName}`]));
     const locales = localeReports.filter(locale => locale.status === 'ok');
     const issues: ProjectValidationReachabilityIssue[] = [];
@@ -150,14 +139,6 @@ function createLocalAssetLookup(projectPath: string, readDirectory?: typeof fsRe
             path += `/${segment}`;
         }
     };
-}
-
-function declaresRuntimePlugins(manifest: GameManifest): boolean {
-    return ['plugins', 'runtimePlugins'].some(key => {
-        const value: unknown = Object.getOwnPropertyDescriptor(manifest, key)?.value;
-        return value !== undefined && value !== null && value !== false
-            && (typeof value === 'object' ? Object.keys(value).length > 0 : Boolean(value));
-    });
 }
 
 function localAsset(candidate: unknown, fieldPath: (number | string)[], cue: boolean): AuthoredAsset {

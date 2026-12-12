@@ -6,6 +6,8 @@ import type {
     StoryGraphSceneEdge,
 } from '../types';
 
+export * from './reachableChoiceTraversal';
+
 export interface AnalyzeStoryGraphOptions {
     startScene?: string;
 }

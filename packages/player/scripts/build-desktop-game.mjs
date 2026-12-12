@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { assertNewDesktopDestination, desktopMetadata, runCommand, validateDesktopRuntime, writeDesktopPackage } from './desktop-package.mjs';
+import { assertNewDesktopDestination, DESKTOP_RECEIPT_FILE, desktopMetadata, runCommand, validateDesktopRuntime, writeDesktopPackage } from './desktop-package.mjs';
 
 async function run() {
     const values = {};
@@ -32,7 +32,7 @@ async function run() {
         const scripts = path.dirname(fileURLToPath(import.meta.url));
         runCommand(process.execPath, [path.join(scripts, 'build-game.mjs'), '--game', game, '--outDir', path.join(out, 'web'), '--base', './'], { stdio: 'inherit' });
         const executable = writeDesktopPackage(out, runtime, metadata);
-        process.stdout.write(`Desktop game packaged at ${executable}\nGame data: ${path.join(out, 'game.zpack')}\nThe web folder is an optional diagnostic export. Distribute the player and game.zpack together.\n`);
+        process.stdout.write(`Desktop game packaged at ${executable}\nGame data: ${path.join(out, 'game.zpack')}\nIncluded desktop export receipt: ${DESKTOP_RECEIPT_FILE}\nThe web folder is an optional diagnostic export. Distribute the player and game.zpack together.\n`);
     } catch (error) {
         throw new Error(`${error.message}\nPartial output remains at ${out}. Choose a new destination to retry`);
     }

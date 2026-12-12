@@ -70,7 +70,7 @@ export function createReadAnalyticsCollector() {
             };
             if (!fullCurrent()) return;
             const issues = [...sources.issues];
-            let authoredStatus: ReadAnalyticsSnapshot['authoredStatus'] = scope?.enabled ? 'unavailable' : (scope ? 'disabled' : 'unavailable');
+            let authoredStatus: ReadAnalyticsSnapshot['authoredStatus'] = scope && !scope.enabled ? 'disabled' : 'unavailable';
             let legacyStatus: ReadAnalyticsSnapshot['legacyStatus'] = ownReadData(options, 'includeLegacy') === true ? 'unavailable' : 'not-requested';
             let report: ReadAnalyticsReport | undefined;
             try {

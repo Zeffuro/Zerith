@@ -56,6 +56,11 @@ export function getAuthorTestSession(engine: Engine, limits: Limits = defaultLim
     return session;
 }
 
+export function hasAuthorTestOverrides(engine: Engine): boolean {
+    const snapshot = sessions.get(engine)?.getSnapshot();
+    return !!snapshot && (snapshot.enabled || snapshot.modified);
+}
+
 function createSession(engine: Engine, { actions: maxActions, bytes: maxBytes }: Limits) {
     if (!Number.isSafeInteger(maxActions) || maxActions < 1 || maxActions > defaultLimits.actions
         || !Number.isSafeInteger(maxBytes) || maxBytes < 2 || maxBytes > defaultLimits.bytes) throw new Error('Invalid author-test limits.');

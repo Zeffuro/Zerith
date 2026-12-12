@@ -2,6 +2,7 @@
 mod sources;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -23,6 +24,7 @@ pub(crate) struct ExportGameRequest {
 pub(crate) struct ExportArtifactFile {
     path: String,
     bytes: Option<Vec<u8>>,
+    sha256: Option<String>,
     #[serde(rename = "sourcePath")]
     source_path: Option<String>,
 }
@@ -60,6 +62,10 @@ pub(crate) fn write_export(request: ExportGameRequest) -> Result<ExportGameRespo
         return Err("Export project path must be absolute.".to_owned());
     }
     let game = fs::canonicalize(game).map_err(|error| format!("Cannot open project: {error}"))?;
+    let _writes = crate::native_fs::WRITE_LOCK
+        .lock()
+        .map_err(|_| "File write lock failed.")?;
+    crate::asset_refactor::ensure_no_pending_asset_refactor(&game)?;
     if !game.join("game.json").is_file() {
         return Err("Export project must contain game.json.".to_owned());
     }
@@ -98,7 +104,8 @@ pub(crate) fn write_export(request: ExportGameRequest) -> Result<ExportGameRespo
     }
     fs::create_dir(&out)
         .map_err(|error| format!("Cannot reserve new export directory: {error}"))?;
-    let result = write_artifacts(&game, &out, archive.as_deref(), &request.files);
+    let result = write_artifacts(&game, &out, archive.as_deref(), &request.files)
+        .and_then(|()| crate::asset_refactor::ensure_no_pending_asset_refactor(&game));
     if let Err(error) = result {
         return Err(format!(
             "Export failed: {error}. Partial output remains at {}; choose a new destination to retry.",
@@ -162,6 +169,7 @@ fn write_artifacts(
             }
         } else if let Some(source) = &artifact.source_path {
             let mut input = sources::open_source(game, &artifact.path, Some(source))?;
+            let mut hash = artifact.sha256.as_ref().map(|_| Sha256::new());
             let mut buffer = [0_u8; 64 * 1024];
             loop {
                 let count = input.read(&mut buffer).map_err(|error| error.to_string())?;
@@ -173,6 +181,17 @@ fn write_artifacts(
                 if let Some(zip) = zip.as_mut() {
                     zip.write_all(&buffer[..count])
                         .map_err(|error| error.to_string())?;
+                }
+                if let Some(hash) = hash.as_mut() {
+                    hash.update(&buffer[..count]);
+                }
+            }
+            if let (Some(expected), Some(hash)) = (&artifact.sha256, hash) {
+                if hex::encode(hash.finalize()) != *expected {
+                    return Err(format!(
+                        "Export source changed during export: {}",
+                        artifact.path
+                    ));
                 }
             }
         }
@@ -232,7 +251,7 @@ fn validate_relative_path(path: &str) -> Result<(), String> {
         if segment.is_empty()
             || matches!(
                 segment.to_ascii_lowercase().as_str(),
-                "." | ".." | ".dev_docs" | ".git" | "node_modules"
+                "." | ".." | ".dev_docs" | ".git" | ".zerith-asset-refactor" | "node_modules"
             )
             || segment.ends_with(['.', ' '])
             || segment

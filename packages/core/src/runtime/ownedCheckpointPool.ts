@@ -63,10 +63,10 @@ export class OwnedContinuationCheckpoints {
 
     current(handle: OwnedVersion): boolean { const checkpoint = this.#checkpoints.get(handle); return checkpoint !== undefined && contentCurrent.call(this.#catalog, checkpoint.scope); }
 
-    materialize(handle: OwnedVersion): FlowContinuation {
+    materialize(handle: OwnedVersion, exportBatch?: object): FlowContinuation {
         const checkpoint = this.#checkpoints.get(handle);
         if (!checkpoint) throw new Error('Checkpoint is foreign, expired or released.');
-        const result = materializeOwnedContinuation(checkpoint.state, checkpoint.cursor, checkpoint.scope);
+        const result = materializeOwnedContinuation(checkpoint.state, checkpoint.cursor, checkpoint.scope, exportBatch);
         if (this.#checkpoints.get(handle) !== checkpoint) throw new Error('Checkpoint ownership changed during validation.');
         return result;
     }

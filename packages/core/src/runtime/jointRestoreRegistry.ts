@@ -13,6 +13,7 @@ import type { ReproducerRender } from './reproducerRender';
 export type JointFlowAdapter = {
     adopt: (stage: JointFlowStage) => void;
     capture: () => JointModelGuard;
+    captureCheckpointReplay: () => RestoreGuard | undefined;
     checkpoint: (handle: object) => CheckpointRestoreSource;
     handlers: () => readonly (readonly [string, RegisteredCommandHandler])[];
     isSuspended: () => boolean;

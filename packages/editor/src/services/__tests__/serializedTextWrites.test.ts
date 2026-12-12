@@ -6,6 +6,7 @@ vi.mock('../fs/tauriFsAdapter', () => ({ tauriFsAdapter: { writeTextFile: mocks.
 vi.mock('../runtime/runtimeEnvironment', () => ({ isTauriRuntime: () => mocks.native }));
 
 import { fsWriteTextFile } from '../fs/explorerFs';
+import { matchingWriterSave, trackWriterSave } from '../sceneDocuments/pendingSaves';
 
 function deferred() {
     let resolve!: () => void;
@@ -52,12 +53,39 @@ describe('serialized text writes', () => {
         mocks.write.mockReturnValueOnce(first.promise);
         let current = true;
         const pending = fsWriteTextFile('/same', 'first');
-        const queued = fsWriteTextFile('/same', 'obsolete', { createOnly: true }, () => current);
+        const start = vi.fn();
+        const queued = fsWriteTextFile('/same', 'obsolete', { createOnly: true }, () => current, start);
         const rejected = expect(queued).rejects.toThrow('Project changed');
         current = false;
         first.resolve();
         await Promise.all([pending, rejected]);
         expect(mocks.write).toHaveBeenCalledTimes(1);
+        expect(start).not.toHaveBeenCalled();
+    });
+
+    it('can attribute on-disk bytes to the active Writer save only after a queued write starts', async () => {
+        const first = deferred();
+        const second = deferred();
+        const path = '/game/scene.zerith';
+        mocks.write.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const active = fsWriteTextFile(path, 'first');
+        let finish: (() => void) | undefined;
+        const queued = fsWriteTextFile(path, 'second', undefined, () => true, () => {
+            finish = trackWriterSave(path, 'second', () => true);
+        });
+        try {
+            await vi.waitFor(() => { expect(mocks.write).toHaveBeenCalledTimes(1); });
+            expect(matchingWriterSave(path, 'second')).toBeUndefined();
+            first.resolve();
+            await active;
+            await vi.waitFor(() => { expect(mocks.write).toHaveBeenCalledTimes(2); });
+            expect(matchingWriterSave(path, 'second')).toBeDefined();
+        } finally {
+            first.resolve();
+            second.resolve();
+            await queued;
+            finish?.();
+        }
     });
 
     it('serializes repeated separators and dot aliases for the same browser file', async () => {

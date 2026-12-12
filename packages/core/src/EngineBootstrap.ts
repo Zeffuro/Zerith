@@ -1,5 +1,6 @@
 import type { AssetResolver } from './Engine';
 import type { EngineConfig } from './EngineConfig';
+import type { IStorageProvider } from './interfaces/providers';
 import type { EvidenceItem } from './managers/EvidenceManager';
 import type { RuntimeLocalizationCatalog } from './runtime/presentationLocalization';
 import type { CharacterDefinition, GameManifest, LocaleBundle, Script } from './types';
@@ -25,6 +26,7 @@ export interface EngineBootstrapOptions {
     characters?: Record<string, CharacterDefinition>;
     config?: EngineConfig;
     defaultBlipUrl?: null | string;
+    defaultStorage?: IStorageProvider;
     items?: Record<string, Omit<EvidenceItem, 'id'>>;
     locales?: Record<string, LocaleBundle>;
     localeSelection?: LocaleSelection;
@@ -75,6 +77,7 @@ export async function bootstrapEngine(options: EngineBootstrapOptions): Promise<
         authoredReadStorageKey: readAuthoredStorageOverride(options, 'authoredReadStorageKey'),
         config,
         contentSchemaVersion: manifest.schemaVersion,
+        defaultStorage: options.defaultStorage,
         readProgressKey: `${READ_PROGRESS_STORAGE_KEY}:${encodeURIComponent(manifest.id?.trim() || manifest.title?.trim() || 'Game')}`,
     });
     const engine = new Engine(config, deps);

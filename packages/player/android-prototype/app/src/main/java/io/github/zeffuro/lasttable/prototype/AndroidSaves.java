@@ -13,6 +13,7 @@ import android.webkit.WebView;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -53,7 +54,10 @@ final class AndroidSaves {
         this.page = page;
     }
 
-    void attach(WebView webView) {
+    boolean attach(WebView webView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            return false;
+        }
         WebViewCompat.addWebMessageListener(webView, BRIDGE_NAME, Collections.singleton(origin),
             (view, message, sourceOrigin, isMainFrame, reply) -> {
                 if (closed || !isMainFrame || !origin.equals(sourceOrigin.toString())
@@ -66,11 +70,14 @@ final class AndroidSaves {
                     DISK.execute(() -> handleRequest(data, view, reply));
                 }
             });
+        return true;
     }
 
     void detach(WebView webView) {
         closed = true;
-        WebViewCompat.removeWebMessageListener(webView, BRIDGE_NAME);
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.removeWebMessageListener(webView, BRIDGE_NAME);
+        }
     }
 
     private void handleRequest(String data, WebView view, JavaScriptReplyProxy reply) {
@@ -106,7 +113,10 @@ final class AndroidSaves {
         }
         String message = response(id, result, error);
         ui.post(() -> {
-            if (!closed && page.equals(view.getUrl())) {
+            if (closed || !page.equals(view.getUrl())) {
+                return;
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 reply.postMessage(message);
             }
         });

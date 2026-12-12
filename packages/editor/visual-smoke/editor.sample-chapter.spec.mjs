@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { unzipSync } from 'fflate';
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
 
 import { dock, mountFixture, readFixture, setup, test } from './authoringHelpers.mjs';
 
@@ -69,9 +70,19 @@ async function exportChapter(page, testInfo) {
     await fileMenu(page, 'Export Game…');
     const dialog = page.getByRole('dialog', { name: 'Export Game', exact: true });
     await expect(dialog.getByLabel('Export for')).toHaveValue('itch-html5');
+    await button(dialog, 'Check project').press('Enter');
+    await expect(dialog.getByRole('status')).toHaveText('Release check passed.');
     const downloading = page.waitForEvent('download');
     await button(dialog, 'Export').click();
     const zip = unzipSync(await readFile(await (await downloading).path()));
+    const receipt = JSON.parse(Buffer.from(zip['export-receipt.json']).toString('utf8'));
+    await writeFile(testInfo.outputPath('export-receipt.json'), zip['export-receipt.json']);
+    expect(receipt).toMatchObject({ contentSchemaVersion: 2, locales: ['en', 'fr'], profile: 'itch-html5', projectId: project });
+    expect(receipt.artifactFiles.map(file => file.path)).toEqual(Object.keys(zip).filter(path => path !== 'export-receipt.json').sort());
+    for (const { hash, path, size } of receipt.artifactFiles) {
+        expect(zip[path].byteLength).toBe(size);
+        expect(createHash('sha256').update(zip[path]).digest('hex')).toBe(hash);
+    }
     expect(zip['index.html']).toBeDefined();
     expect(JSON.parse(Buffer.from(zip['game.json']).toString('utf8'))).toMatchObject({ id: project, startScene: 'closing', title });
     expect(Buffer.from(zip['scenes/closing.zerith']).toString('utf8')).toContain(opening);

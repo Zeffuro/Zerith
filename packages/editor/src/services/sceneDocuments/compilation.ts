@@ -85,7 +85,12 @@ export function flushSceneDocument(path: string, purpose = 'boundary'): SceneDoc
         publishSceneDocument({ ...previous, message: 'Source validation is already running. Retry after it settles.', result: undefined, status: 'unavailable' });
         return currentSceneDocument(path);
     }
-    if (purpose === 'pending' && previous.status === 'settled' && previous.schemaRevision === SchemaRegistry.revision) return previous;
+    if (previous.status === 'settled' && previous.schemaRevision === SchemaRegistry.revision) {
+        if (purpose === 'pending') return previous;
+        if ((purpose === 'blur' || purpose === 'visual view') && previous.result.success
+            && previous.path === path && previous.result.document.path === path && previous.result.document.sourceText === previous.text
+            && previous.epoch === sceneDocumentEpoch(path) && SchemaRegistry.hasOnlyBuiltInSchemas) return previous;
+    }
     const { projectGeneration, projectPath } = useProjectStore.getState();
     const epoch = sceneDocumentEpoch(path);
     const lifetime = serviceLifetime;

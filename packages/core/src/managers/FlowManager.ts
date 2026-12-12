@@ -9,7 +9,7 @@ import type { Logger } from '../utils/Logger';
 import type { FlowContinuation, PresentationReplay } from './flowContinuation';
 
 import { createAuthoredReadFlowRegistrar, registerAuthoredReadPresentation } from '../runtime/authoredReadIdentity';
-import { invalidateAccessibleChoice } from '../runtime/choiceAccessibility';
+import { invalidateAccessibleChoice, readAccessibleChoice } from '../runtime/choiceAccessibility';
 import { authoredProvenance, snapshotProvenance, unknownProvenance } from '../runtime/commandProvenance';
 import { flowContinuationMatches } from '../runtime/continuationContent';
 import { beginExecutionEntryDispatch, beginExecutionEntryPump, cancelExecutionEntryDispatch, closeExecutionEntryWindow, consumeExecutionEntry, executionEntryCancelled, finishExecutionEntryDispatch, finishExecutionEntryPump, holdNativeExecutionEntry, openExecutionEntry, registerExecutionEntryFlow, retireExecutionEntryFlow, retireExecutionEntryScene, setExecutionEntryPaused, waitForExecutionEntry, wakeExecutionEntry } from '../runtime/executionEntryHold';
@@ -231,6 +231,23 @@ export class FlowManager implements IFlowManager {
                     && restoreSequenceCurrent(suspensions, restoreSetValues.call(this.suspensionTokens)) && restoreSequenceCurrent(waiters, restoreSetValues.call(this.suspensionWaiters));
                 return { current: () => identity() && (native ? native() : narrativeDataCurrent(snapshot, content())), identity };
             },
+            captureCheckpointReplay: () => {
+                const replay = this.pendingReplay;
+                const catalog = this.scenes.getOwnedContent?.();
+                const navigation = this.scenes.getOwnedNavigation?.();
+                if (!replay?.owned || !catalog || !navigation) return;
+                const index = this.scenes.currentIndex;
+                const fields = captureRestoreFields(this, ['destroyed', 'executionGeneration', 'ownedState']);
+                return () => {
+                    const context = this.presentation?.execution;
+                    if (!context || !fields() || !this.started || !this.restoringPresentation || !this.currentPresentationSettled
+                        || this.ownedState.entry(context, catalog) !== replay.owned || !isExecutionRunEntryCurrent(this, context)) return false;
+                    const choice = replay.kind === 'choice' ? readNativeHandler.call(this.handlers, 'choice') : undefined;
+                    return (replay.kind !== 'choice' || (!!choice && !!readAccessibleChoice(choice)))
+                        && this.scenes.getOwnedNavigation?.() === navigation && this.scenes.currentIndex === index
+                        && this.scenes.getOwnedContent?.() === catalog && fields();
+                };
+            },
             checkpoint: handle => checkpointSource.call(this.ownedState, handle),
             handlers: () => Object.freeze(([...restoreHandlerEntries.call(this.handlers)] as [string, RegisteredCommandHandler][]).map(entry => Object.freeze(entry))),
             isSuspended: () => this.suspensionTokens.size > 0,
@@ -402,12 +419,12 @@ export class FlowManager implements IFlowManager {
         return true;
     }
 
-    public materializeContinuationCheckpoint(handle: OwnedVersion): FlowContinuation {
+    public materializeContinuationCheckpoint(handle: OwnedVersion, exportBatch?: object): FlowContinuation {
         const catalog = this.scenes.getOwnedContent?.();
         const generation = this.executionGeneration;
         const navigation = this.scenes.getOwnedNavigation?.();
         if (!catalog) throw new Error('Owned checkpoint session changed.');
-        const result = this.ownedState.materialize(handle, catalog);
+        const result = this.ownedState.materialize(handle, catalog, exportBatch);
         if (generation !== this.executionGeneration || catalog !== this.scenes.getOwnedContent?.() || navigation !== this.scenes.getOwnedNavigation?.()) throw new Error('Checkpoint request changed during validation.');
         return result;
     }

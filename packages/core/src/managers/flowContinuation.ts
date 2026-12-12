@@ -30,6 +30,27 @@ const MAX_NODES = 200_000;
 const MAX_BYTES = 4 * 1024 * 1024;
 
 export type ContinuationWorkBudget = { proofSpent?: number; spent: number };
+export type OwnedLayoutProofs = WeakMap<object, { depth: number; descendants: number } | undefined>;
+
+const nativeArray = Array;
+const nativeNumber = Number;
+const nativeObject = Object;
+const nativeSet = Set;
+const nativeWeakMap = WeakMap;
+const ownDescriptor = Object.getOwnPropertyDescriptor.bind(Object);
+const arrayIterator = Object.getPrototypeOf([][Symbol.iterator]()) as object;
+const traversalBindings = ([
+    [Array, ['isArray', Symbol.species]],
+    [Array.prototype, ['constructor', 'every', 'filter', 'some', Symbol.iterator]],
+    [arrayIterator, ['next']],
+    [Number, ['isFinite']],
+    [Object, ['getOwnPropertyDescriptor', 'getOwnPropertyNames', 'getOwnPropertySymbols', 'getPrototypeOf', 'hasOwn', 'keys', 'values']],
+    [Set.prototype, ['add', 'delete', 'has']],
+    [WeakMap.prototype, ['get', 'has', 'set']],
+] as const).flatMap(([owner, keys]) => keys.map(key => {
+    const descriptor = ownDescriptor(owner, key)!;
+    return { getter: ownDescriptor(descriptor, 'get')?.value as unknown, key, owner, value: ownDescriptor(descriptor, 'value')?.value as unknown };
+}));
 
 export function canonicalContinuationJson(value: unknown): string {
     return JSON.stringify(value, (_, entry: unknown) => isRecord(entry)
@@ -37,18 +58,36 @@ export function canonicalContinuationJson(value: unknown): string {
         : entry);
 }
 
+export function hasNativeContinuationTraversal(): boolean {
+    if (Array !== nativeArray || Number !== nativeNumber || Object !== nativeObject || Set !== nativeSet || WeakMap !== nativeWeakMap) return false;
+    // eslint-disable-next-line unicorn/no-for-loop -- Reading bindings must not invoke a replaced array method.
+    for (let index = 0; index < traversalBindings.length; index++) {
+        const { getter, key, owner, value } = traversalBindings[index];
+        const current = ownDescriptor(owner, key);
+        if (!current || ownDescriptor(current, 'value')?.value !== value || ownDescriptor(current, 'get')?.value !== getter) return false;
+    }
+    return true;
+}
+
 /** Bounds data only; executable roots have a separate known-command budget. */
-export function isBoundedContinuationJson(value: unknown, work?: ContinuationWorkBudget): boolean {
+export function isBoundedContinuationJson(value: unknown, work?: ContinuationWorkBudget, proofs?: OwnedLayoutProofs): boolean {
     const initial = work?.spent ?? 0;
     if (!Number.isSafeInteger(initial) || initial < 0 || initial > MAX_NODES) return false;
     let nodes = 0;
     const ancestors = new Set<unknown>();
+    const layouts = proofs && hasNativeContinuationTraversal() ? proofs : undefined;
     const visit = (entry: unknown, depth: number): boolean => {
         if (++nodes + initial > MAX_NODES || depth > MAX_DEPTH) return false;
         if (entry === null || typeof entry === 'boolean') return true;
         if (typeof entry === 'number') return Number.isFinite(entry);
         if (typeof entry === 'string') return entry.length <= MAX_BYTES;
         if (typeof entry !== 'object' || ancestors.has(entry)) return false;
+        const layoutProofs = depth === 1 || depth === 2 ? layouts : undefined;
+        const proof = layoutProofs?.get(entry);
+        if (proof?.depth === depth && proof.descendants <= MAX_NODES - nodes - initial) {
+            nodes += proof.descendants;
+            return true;
+        }
         if (!Array.isArray(entry) && (!isRecord(entry) || Object.getPrototypeOf(entry) !== Object.prototype)) return false;
         if (Object.getOwnPropertySymbols(entry).length > 0) return false;
         const keys = Object.keys(entry);
@@ -57,9 +96,11 @@ export function isBoundedContinuationJson(value: unknown, work?: ContinuationWor
         if (keys.some(key => !Object.hasOwn(Object.getOwnPropertyDescriptor(entry, key) ?? {}, 'value'))) return false;
         const values = Array.isArray(entry) ? entry : Object.values(entry).filter(child => child !== undefined);
         if (values.length > MAX_NODES - nodes - initial) return false;
+        const start = nodes;
         ancestors.add(entry);
         const valid = values.every(child => visit(child, depth + 1));
         ancestors.delete(entry);
+        if (valid && layoutProofs?.has(entry)) layoutProofs.set(entry, { depth, descendants: nodes - start });
         return valid;
     };
     const valid = visit(value, 0) && new TextEncoder().encode(JSON.stringify(value)).length <= MAX_BYTES;
@@ -71,7 +112,7 @@ export function isCursor(value: unknown): value is number {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
-export function parseFlowContinuation(value: unknown, discard: (reason: string) => void = () => {}, work?: ContinuationWorkBudget): FlowContinuation | undefined {
+export function parseFlowContinuation(value: unknown, discard: (reason: string) => void = () => {}, work?: ContinuationWorkBudget, proofs?: OwnedLayoutProofs): FlowContinuation | undefined {
     let budget: ContinuationWorkBudget | undefined;
     // Callback audits have a separate budget so admitted data/control geometry stays stable.
     const proof = { spent: work?.proofSpent ?? 0 };
@@ -88,11 +129,11 @@ export function parseFlowContinuation(value: unknown, discard: (reason: string) 
         budget = { spent: initialWork };
         let combined = false;
         if (optional && Object.hasOwn(optional, 'value') && optional.value !== undefined) {
-            try { combined = isBoundedContinuationJson(value, budget); } catch { combined = false; }
+            try { combined = isBoundedContinuationJson(value, budget, proofs); } catch { combined = false; }
         }
         if (!combined) {
             budget = { spent: initialWork };
-            if (!isBoundedContinuationJson(primary, budget)) return;
+            if (!isBoundedContinuationJson(primary, budget, proofs)) return;
         }
         const { injectedCommands, nextIndex, replay, runtimeScript, sourceFingerprint } = primary;
         if (!Array.isArray(runtimeScript) || !Array.isArray(injectedCommands)
@@ -107,7 +148,7 @@ export function parseFlowContinuation(value: unknown, discard: (reason: string) 
             if (!combined || !optional) return;
             combined = false;
             budget = { spent: initialWork };
-            if (!isBoundedContinuationJson(primary, budget) || !validateCommandBudgets(commands as BaseCommand[], budget)) return;
+            if (!isBoundedContinuationJson(primary, budget, proofs) || !validateCommandBudgets(commands as BaseCommand[], budget)) return;
         }
         const json = JSON.stringify({ injectedCommands, nextIndex, ...(replay ? { replay } : {}), runtimeScript, sourceFingerprint });
         const parsed = JSON.parse(json) as FlowContinuation;

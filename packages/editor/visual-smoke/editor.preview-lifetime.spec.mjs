@@ -110,7 +110,7 @@ test.describe('preview renderer lifetime', () => {
                 const { useProjectStore } = await import('/src/store/storeBootstrap.ts');
                 if (change === 'manifest') useProjectStore.setState(state => ({ manifest: { ...state.manifest } }));
                 if (change === 'locale') useProjectStore.setState(state => ({ localePaths: { ...state.localePaths, probe: 'locales/probe.json' } }));
-                if (change === 'reload') useProjectStore.setState(state => ({ treeRevision: state.treeRevision + 1 }));
+                if (change === 'reload') useProjectStore.getState().bumpTreeRevision();
             }, change);
             await ready(page, first);
             await expect.poll(() => page.evaluate(async () => {

@@ -26,6 +26,8 @@ export type CommandPaletteActionDeps = {
     openProjectInCurrentWindow: (manifestPath: string) => Promise<ProjectOpenResult>;
     openReleaseNotesModal: () => void;
     openSettingsModal: () => void;
+    previewContinuationUnavailable?: boolean;
+    previewHandoff?: 'restoring' | 'resume-required';
     projectPath: string | undefined;
     recentProjects: RecentProjectLike[] | undefined;
     resetDockLayout: () => void;
@@ -79,6 +81,9 @@ export function buildBasePaletteActions(deps: CommandPaletteActionDeps): Palette
     const pausedPlaybackRequired = deps.isRunning
         ? (deps.isPlaybackPaused ? undefined : 'Pause preview first.')
         : 'Start preview playback first.';
+    const continuationDisabledReason = deps.previewContinuationUnavailable ? 'See the scene source status in Preview.' : pausedPlaybackRequired;
+    const stepDisabledReason = deps.previewHandoff === 'resume-required' ? 'Resume Preview before stepping.' : continuationDisabledReason;
+    const playDisabledReason = deps.previewHandoff === 'restoring' ? 'Preview is restoring.' : undefined;
 
     return [
         {
@@ -334,8 +339,9 @@ export function buildBasePaletteActions(deps: CommandPaletteActionDeps): Palette
         },
         {
             action: () => {
-                deps.triggerPlay();
+                if (!playDisabledReason) deps.triggerPlay();
             },
+            ...(playDisabledReason ? { disabledReason: playDisabledReason } : {}),
             id: 'playback-play',
             keywords: 'play preview run start',
             label: 'Playback: Play',
@@ -364,10 +370,10 @@ export function buildBasePaletteActions(deps: CommandPaletteActionDeps): Palette
         },
         {
             action: () => {
-                if (!deps.isRunning || !deps.isPlaybackPaused) return;
+                if (continuationDisabledReason) return;
                 deps.triggerResume();
             },
-            ...(pausedPlaybackRequired ? { disabledReason: pausedPlaybackRequired } : {}),
+            ...(continuationDisabledReason ? { disabledReason: continuationDisabledReason } : {}),
             id: 'playback-resume',
             keywords: 'resume continue preview playback',
             label: 'Playback: Resume',
@@ -375,10 +381,10 @@ export function buildBasePaletteActions(deps: CommandPaletteActionDeps): Palette
         },
         {
             action: () => {
-                if (!deps.isRunning || !deps.isPlaybackPaused) return;
+                if (stepDisabledReason) return;
                 deps.triggerStep();
             },
-            ...(pausedPlaybackRequired ? { disabledReason: pausedPlaybackRequired } : {}),
+            ...(stepDisabledReason ? { disabledReason: stepDisabledReason } : {}),
             id: 'playback-step',
             keywords: 'step over debug playback',
             label: 'Playback: Step Over',

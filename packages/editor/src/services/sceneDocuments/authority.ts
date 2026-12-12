@@ -38,10 +38,10 @@ export function currentSceneDocumentErrors(): string[] {
     });
 }
 
-export function publishSceneDocument(record: SceneDocumentRecord, activate = false, owner: () => boolean = () => true, options: { preserveSelection?: boolean } = {}): void {
+export function publishSceneDocument(record: SceneDocumentRecord, activate = false, owner: () => boolean = () => true, options: { preserveSelection?: boolean; refreshProjection?: boolean } = {}): void {
     if (!owner()) return;
     if (record.status === 'settled' && record.schemaRevision !== SchemaRegistry.revision) {
-        publishSceneDocument({ ...record, message: 'Command schemas changed. Validate the source again.', result: undefined, status: 'unavailable' }, activate, owner);
+        publishSceneDocument({ ...record, message: 'Command schemas changed. Validate the source again.', result: undefined, status: 'unavailable' }, activate, owner, options);
         return;
     }
     ensureSceneDocumentServices();
@@ -70,7 +70,10 @@ export function publishSceneDocument(record: SceneDocumentRecord, activate = fal
             else { delete scenes[name]; delete sceneNamespaces[name]; }
         }
     }
-    useProjectStore.setState({ sceneDocuments: { ...project.sceneDocuments, [sceneDocumentKey(record.path)]: record }, sceneNamespaces, scenes, treeRevision: project.treeRevision + (semanticChange ? 1 : 0) });
+    const revisionDelta = semanticChange ? 1 : 0;
+    useProjectStore.setState({ previewRevision: project.previewRevision + revisionDelta,
+        sceneDocuments: { ...project.sceneDocuments, [sceneDocumentKey(record.path)]: record }, sceneNamespaces, scenes,
+        treeRevision: project.treeRevision + revisionDelta });
     if (record.status === 'settled' && record.schemaRevision !== SchemaRegistry.revision && useProjectStore.getState().sceneDocuments?.[sceneDocumentKey(record.path)] === record) {
         publishSceneDocument({ ...record, message: 'Command schemas changed while publishing validation. Validate the source again.', result: undefined, status: 'unavailable' });
         return;
@@ -81,7 +84,7 @@ export function publishSceneDocument(record: SceneDocumentRecord, activate = fal
         if (activate) useProjectStore.setState({ activeFile: record.path, activeMacroName: undefined, editingAllMacrosFile: false, macroEntries: [] });
         if (!owner() || useProjectStore.getState().activeFile !== record.path || record.status === 'pending'
             || useWorkbenchStore.getState().activeTab()?.path !== record.path) return;
-        if (activate || semanticChange || !record.result?.success || pendingActivation === sceneDocumentKey(record.path)) {
+        if (activate || semanticChange || options.refreshProjection || !record.result?.success || pendingActivation === sceneDocumentKey(record.path)) {
             pendingActivation = undefined;
             const preserveSelection = !activate && options.preserveSelection === true;
             if (!preserveSelection) resetProjectionSelection();

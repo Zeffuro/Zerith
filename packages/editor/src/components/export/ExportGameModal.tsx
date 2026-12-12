@@ -24,7 +24,7 @@ export function ExportGameModal() {
     const uiScale = useEditorStore((state) => state.uiScale);
     const projectPath = useProjectStore((state) => state.projectPath);
     const projectGeneration = useProjectStore((state) => state.projectGeneration);
-    const { isExporting, runExport, statusMessage } = useGameExport();
+    const { isExporting, readiness, runExport, statusMessage } = useGameExport();
     const dialogReference = useRef<HTMLDivElement | null>(null);
     const descriptionId = useId();
     const statusId = useId();
@@ -264,12 +264,21 @@ export function ExportGameModal() {
                     aria-live="polite"
                     id={statusId}
                     role="status"
-                    style={{ color: t.text.muted, fontSize: `${12 * uiScale}px`, minHeight: `${16 * uiScale}px` }}
+                    style={{ color: t.text.muted, fontSize: `${12 * uiScale}px`, minHeight: `${16 * uiScale}px`, whiteSpace: 'pre-wrap' }}
                 >
                     {statusMessage ?? (projectPath ? '' : 'Open a project first to export.')}
                 </div>
+                {!!readiness?.findings.length && (
+                    <ul aria-label="Release findings" style={{ fontSize: `${12 * uiScale}px`, margin: 0, paddingInlineStart: `${20 * uiScale}px` }}>
+                        {readiness.findings.map(({ message, severity, source }) => (
+                            <li key={JSON.stringify([severity, source, message])}>
+                                {severity === 'error' ? 'Error' : 'Warning'} · {source} · {message}
+                            </li>
+                        ))}
+                    </ul>
+                )}
 
-                <div style={{ display: 'flex', gap: `${8 * uiScale}px`, justifyContent: 'flex-end' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: `${8 * uiScale}px`, justifyContent: 'flex-end' }}>
                     <button
                         disabled={isExporting}
                         onClick={closeExportGameModal}
@@ -277,6 +286,14 @@ export function ExportGameModal() {
                         type="button"
                     >
                         Close
+                    </button>
+                    <button
+                        disabled={!canExport}
+                        onClick={() => { void runExport(getCurrentExportOptions(), undefined, true); }}
+                        style={styles.buttonBase(uiScale)}
+                        type="button"
+                    >
+                        Check project
                     </button>
                     <button
                         disabled={!canExport}

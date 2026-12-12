@@ -23,14 +23,10 @@ export function captureSaveNarrative(owner: object) {
     const engine = sources.get(owner);
     if (!engine) return;
     const primary = captureSavePrimary(engine);
-    const { continuation, current, narrative, payload, sceneName } = primary;
+    const { current } = primary;
     let rollback;
-    if (continuation) {
-        const dialogue = engine.flow.currentPresentationContext?.commandType === 'choice' ? { speaker: '', text: 'Choice' } : payload.system.dialogue;
-        try { rollback = exportEngineRollbackSuffix(engine, { continuation, metadata: { scene: sceneName.slice(0, 512),
-            ...(dialogue ? { speaker: dialogue.speaker.slice(0, 512), text: dialogue.text.slice(0, 512) } : {}) }, payload, resources: { audio: narrative.audio }, scene: sceneName }, current); }
-        catch { if (!current()) throw new Error('Narrative save ownership changed while exporting checkpoints.'); }
-    }
+    try { rollback = exportSaveRollback(engine, primary, current); }
+    catch { if (!current()) throw new Error('Narrative save ownership changed while exporting checkpoints.'); }
     if (!current()) throw new Error('Narrative save ownership changed during capture.');
     return { ...primary, rollback };
 }
@@ -56,6 +52,14 @@ export function captureSavePrimary(engine: Engine, beforeContinuation?: (current
     if (audio.bgm) snapshot.payload.system.bgm = audio.bgm.source.kind === 'url' ? audio.bgm.source.url : audio.bgm.source.source;
     else delete snapshot.payload.system.bgm;
     return { continuation, current, index, narrative: { audio, items: snapshot.payload.items, version: 1 } satisfies NarrativeSaveState, payload: snapshot.payload, sceneName };
+}
+
+export function exportSaveRollback(engine: Engine, primary: ReturnType<typeof captureSavePrimary>, owns: () => boolean, requireComplete = false) {
+    const { continuation, narrative, payload, sceneName } = primary;
+    if (!continuation) return;
+    const dialogue = engine.flow.currentPresentationContext?.commandType === 'choice' ? { speaker: '', text: 'Choice' } : payload.system.dialogue;
+    return exportEngineRollbackSuffix(engine, { continuation, metadata: { scene: sceneName.slice(0, 512),
+        ...(dialogue ? { speaker: dialogue.speaker.slice(0, 512), text: dialogue.text.slice(0, 512) } : {}) }, payload, resources: { audio: narrative.audio }, scene: sceneName }, owns, requireComplete);
 }
 
 export function isSaveNarrativeSource(owner: object, engine: Engine): boolean { return sources.get(owner) === engine; }

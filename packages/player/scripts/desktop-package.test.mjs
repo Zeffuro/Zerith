@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { unzipSync } from 'fflate';
 
-import { assertNewDesktopDestination, desktopMetadata, desktopIdentity, validateDesktopRuntime, writeDesktopPackage } from './desktop-package.mjs';
+import { assertNewDesktopDestination, DESKTOP_RECEIPT_FILE, desktopMetadata, desktopIdentity, validateDesktopRuntime, writeDesktopPackage } from './desktop-package.mjs';
 
 const game = path.resolve('games/classic-vn-starter');
 const executable = process.platform === 'win32' ? 'game-player.exe' : 'game-player';
@@ -52,6 +52,7 @@ function webFixture(fixtures, name) {
     for (const [name, bytes] of Object.entries({ 'index.html': '<html>player</html>', 'game.json': '{"title":"Fixture"}', 'zerith.content.json': '{}', 'assets/game.js': 'compiled player code' })) {
         fs.writeFileSync(path.join(out, 'web', name), bytes);
     }
+    fs.writeFileSync(path.join(out, 'web/export-receipt.json'), '{"formatVersion":1}');
     return out;
 }
 
@@ -79,8 +80,10 @@ test('existing outputs, project overlap and junction aliases preserve existing f
     const out = path.join(fixtures, 'existing');
     fs.mkdirSync(out);
     fs.writeFileSync(path.join(out, 'save.json'), 'keep this save');
+    fs.writeFileSync(path.join(out, DESKTOP_RECEIPT_FILE), 'keep this receipt');
     assert.throws(() => assertNewDesktopDestination(game, out), /already exists/);
     assert.equal(fs.readFileSync(path.join(out, 'save.json'), 'utf8'), 'keep this save');
+    assert.equal(fs.readFileSync(path.join(out, DESKTOP_RECEIPT_FILE), 'utf8'), 'keep this receipt');
     assert.throws(() => assertNewDesktopDestination(game, path.join(game, 'desktop')), /outside the project/);
     assert.throws(() => assertNewDesktopDestination(game, path.dirname(game)), /outside the project/);
     const alias = path.join(fixtures, 'project-alias');
@@ -114,10 +117,21 @@ test('packages copy unchanged runtime bytes and deterministic complete game data
     assert.equal(archiveBytes.readUInt16LE(12), 0x21);
     assert.deepEqual(fs.readFileSync(path.join(first, 'game.zpack')), fs.readFileSync(path.join(second, 'game.zpack')));
     const files = unzipSync(fs.readFileSync(path.join(first, 'game.zpack')));
-    assert.deepEqual(Object.keys(files).sort(), ['assets/game.js', 'game.json', 'index.html', 'zerith.content.json', 'zerith.desktop.json']);
+    assert.deepEqual(Object.keys(files).sort(), ['assets/game.js', 'export-receipt.json', 'game.json', 'index.html', 'zerith.content.json', 'zerith.desktop.json']);
     assert.deepEqual(JSON.parse(Buffer.from(files['zerith.desktop.json']).toString()), metadata);
     assert.equal(Buffer.from(files['assets/game.js']).toString(), 'compiled player code');
+    assert.equal(Buffer.from(files['export-receipt.json']).toString(), '{"formatVersion":1}');
+    const receipt = fs.readFileSync(path.join(first, DESKTOP_RECEIPT_FILE), 'utf8');
+    assert.equal(receipt, fs.readFileSync(path.join(second, DESKTOP_RECEIPT_FILE), 'utf8'));
+    assert.deepEqual(JSON.parse(receipt), {
+        formatVersion: 1,
+        artifacts: [executable, 'game.zpack'].map(name => {
+            const bytes = fs.readFileSync(path.join(first, name));
+            return { path: name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+        }),
+    });
     assert.throws(() => writeDesktopPackage(first, runtime, metadata), /EEXIST/);
+    assert.equal(fs.readFileSync(path.join(first, DESKTOP_RECEIPT_FILE), 'utf8'), receipt);
     assert.equal(fs.existsSync(path.join(first, 'package-source')), false);
     assert.equal(fs.existsSync(path.join(first, 'desktop-build.log')), false);
     if (process.platform !== 'win32') assert.equal(fs.statSync(result).mode & 0o777, 0o755);
@@ -131,6 +145,23 @@ test('reserved metadata conflicts retain payload and produce no archive or execu
     assert.equal(fs.readFileSync(path.join(out, 'web/ZERITH.DESKTOP.JSON'), 'utf8'), 'preserve');
     assert.equal(fs.existsSync(path.join(out, 'game.zpack')), false);
     assert.equal(fs.existsSync(path.join(out, executable)), false);
+    assert.equal(fs.existsSync(path.join(out, DESKTOP_RECEIPT_FILE)), false);
+});
+
+test('executable and receipt collisions fail without overwriting or certifying partial output', (t) => {
+    const fixtures = createTestScratch(t);
+    const runtime = validateDesktopRuntime(runtimeFixture(fixtures, 'collision-runtime'));
+    const metadata = desktopMetadata({});
+    const executableCollision = webFixture(fixtures, 'executable-collision');
+    fs.writeFileSync(path.join(executableCollision, executable), 'keep this executable');
+    assert.throws(() => writeDesktopPackage(executableCollision, runtime, metadata), /EEXIST/);
+    assert.equal(fs.readFileSync(path.join(executableCollision, executable), 'utf8'), 'keep this executable');
+    assert.equal(fs.existsSync(path.join(executableCollision, DESKTOP_RECEIPT_FILE)), false);
+
+    const receiptCollision = webFixture(fixtures, 'receipt-collision');
+    fs.writeFileSync(path.join(receiptCollision, DESKTOP_RECEIPT_FILE), 'keep this receipt');
+    assert.throws(() => writeDesktopPackage(receiptCollision, runtime, metadata), /EEXIST/);
+    assert.equal(fs.readFileSync(path.join(receiptCollision, DESKTOP_RECEIPT_FILE), 'utf8'), 'keep this receipt');
 });
 
 test('unsafe URL paths cannot become unreadable or ambiguous desktop resources', (t) => {

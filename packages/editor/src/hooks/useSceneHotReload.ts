@@ -4,40 +4,40 @@ import { useEffect, useRef, useState } from 'react';
 
 export function useSceneHotReload({
     manifest,
+    previewRevision,
     projectPath,
-    treeRevision,
 }: {
     manifest: GameManifest | undefined;
+    previewRevision: number;
     projectPath: string | undefined;
-    treeRevision: number;
 }): number {
     const [reloadToken, setReloadToken] = useState(0);
     const lastProjectPathReference = useRef<string | undefined>(undefined);
-    const lastTreeRevisionReference = useRef<number | undefined>(undefined);
+    const lastPreviewRevisionReference = useRef<number | undefined>(undefined);
 
     useEffect(() => {
         if (!projectPath || !manifest) {
             lastProjectPathReference.current = undefined;
-            lastTreeRevisionReference.current = undefined;
+            lastPreviewRevisionReference.current = undefined;
             return;
         }
 
         if (lastProjectPathReference.current !== projectPath) {
             lastProjectPathReference.current = projectPath;
-            lastTreeRevisionReference.current = treeRevision;
+            lastPreviewRevisionReference.current = previewRevision;
             return;
         }
 
-        if (lastTreeRevisionReference.current === undefined) {
-            lastTreeRevisionReference.current = treeRevision;
+        if (lastPreviewRevisionReference.current === undefined) {
+            lastPreviewRevisionReference.current = previewRevision;
             return;
         }
 
-        if (lastTreeRevisionReference.current === treeRevision) return;
+        if (lastPreviewRevisionReference.current === previewRevision) return;
 
-        lastTreeRevisionReference.current = treeRevision;
+        lastPreviewRevisionReference.current = previewRevision;
         setReloadToken((current) => current + 1);
-    }, [manifest, projectPath, treeRevision]);
+    }, [manifest, projectPath, previewRevision]);
 
     return reloadToken;
 }

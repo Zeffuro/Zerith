@@ -1,9 +1,11 @@
-import type { Engine, Script } from '@zeffuro/zerith-core';
+import type { Engine, EngineConfig, Script } from '@zeffuro/zerith-core';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../../services/previewContinuity', () => ({ capturePreviewContinuation: vi.fn() }));
+
 const mocks = vi.hoisted(() => ({
-    bootstrap: vi.fn<(options: { authoredReadStorageKey?: string; authoredReadTracking?: boolean; canvas: HTMLCanvasElement; config?: { storage?: unknown }; macros?: Record<string, unknown>; signal?: AbortSignal; untrackedReadScenes?: readonly string[] }) => Promise<Engine>>(),
+    bootstrap: vi.fn<(options: { authoredReadStorageKey?: string; authoredReadTracking?: boolean; canvas: HTMLCanvasElement; config?: EngineConfig; defaultStorage?: EngineConfig['storage']; macros?: Record<string, unknown>; signal?: AbortSignal; untrackedReadScenes?: readonly string[] }) => Promise<Engine>>(),
     characters: {},
     config: vi.fn<() => Promise<string>>(),
     detachDebug: vi.fn(),
@@ -18,7 +20,7 @@ const mocks = vi.hoisted(() => ({
     release: vi.fn(),
     resolve: vi.fn<() => Promise<string>>(),
     resolvers: [] as { dispose: ReturnType<typeof vi.fn>; resolve: ReturnType<typeof vi.fn> }[],
-    setEngine: vi.fn<(value: Engine | undefined) => void>(),
+    setEngine: vi.fn<(value: Engine | undefined, previewRevision?: number) => void>(),
 }));
 vi.mock('react', () => ({ useEffect: (effect: () => () => void) => { mocks.effect = effect; }, useRef: (value: unknown) => ({ current: value }) }));
 vi.mock('pixi.js', () => ({ CanvasTextMetrics: { clearMetrics: vi.fn() } }));
@@ -37,7 +39,7 @@ vi.mock('../../services/runtime/assetUrls', () => ({
     },
     releaseEditorAssetUrl: mocks.release, resolveProjectAssetUrl: mocks.resolve,
 }));
-function projectState() { return { characters: mocks.characters, locales: {}, macros: mocks.macros, manifest: mocks.manifest, projectGeneration: mocks.generation, projectPath: mocks.path, sceneNamespaces: {}, scenePaths: {} }; }
+function projectState() { return { characters: mocks.characters, locales: {}, macros: mocks.macros, manifest: mocks.manifest, previewRevision: 7, projectGeneration: mocks.generation, projectPath: mocks.path, sceneNamespaces: {}, scenePaths: {}, scenes: {} }; }
 vi.mock('../../store/storeBootstrap', () => {
     return { useProjectStore: Object.assign((selector: (value: ReturnType<typeof projectState>) => unknown) => selector(projectState()), { getState: projectState, subscribe: (listener: () => void) => { mocks.listeners.add(listener); return () => mocks.listeners.delete(listener); } }) };
 });
@@ -65,12 +67,12 @@ function deferred<T>() {
 function engine() {
     return { destroy: vi.fn(), readProgress: {}, scenes: { addScene: vi.fn(), jumpToScene: vi.fn() }, setInputEnabled: vi.fn(), stateManager: { setPersistent: vi.fn() } };
 }
-function PreviewBootstrap(reference?: { current: HTMLCanvasElement }, activeFile?: string) {
+function PreviewBootstrap(reference?: { current: HTMLCanvasElement }, activeFile?: string, script: Script = []) {
     useEngineBootstrap({
         activeFileReference: { current: activeFile }, canvasKey: 'test-canvas', canvasReference: reference ?? { current: {} as HTMLCanvasElement },
         containerReference: { current: {} as HTMLDivElement }, localizationReloadKey: '', manifest: mocks.manifest,
         playbackRequestIdReference: { current: 0 }, projectDataReference: { current: { characters: mocks.characters, items: {}, macros: mocks.macros, scenes: {} } },
-        projectPath: mocks.path, reloadToken: 0, scriptReference: { current: [] }, setPreviewLogCaptureEnabled: vi.fn(),
+        projectPath: mocks.path, reloadToken: 0, scriptReference: { current: script }, setPreviewLogCaptureEnabled: vi.fn(),
     });
     const cleanup = mocks.effect?.();
     if (!cleanup) throw new Error('Effect cleanup missing');
@@ -127,7 +129,7 @@ describe('preview bootstrap lifetime', () => {
         await vi.waitFor(() => expect(phase === 'resolve' ? mocks.resolve.mock.calls.length : faces.length).toBe(1));
         oldCleanup();
         const nextCleanup = PreviewBootstrap();
-        await vi.waitFor(() => expect(mocks.setEngine).toHaveBeenCalledWith(expect.any(Object)));
+        await vi.waitFor(() => expect(mocks.setEngine).toHaveBeenCalledWith(expect.any(Object), 7));
         const newFaces = [...fonts];
         pending.resolve((phase === 'resolve' ? 'data:old' : faces[0]) as never);
         await vi.waitFor(() => expect(mocks.release).toHaveBeenCalledTimes(2));
@@ -148,7 +150,7 @@ describe('preview bootstrap lifetime', () => {
         expect(oldSignal?.aborted).toBe(true);
         const nextCleanup = PreviewBootstrap();
         await vi.waitFor(() => expect(mocks.bootstrap).toHaveBeenCalledTimes(2));
-        await vi.waitFor(() => expect(mocks.setEngine).toHaveBeenCalledWith(expect.any(Object)));
+        await vi.waitFor(() => expect(mocks.setEngine).toHaveBeenCalledWith(expect.any(Object), 7));
         const replacement = mocks.published;
         const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const oldEngine = engine();
@@ -208,6 +210,8 @@ describe('preview bootstrap lifetime', () => {
     });
 
     it('keeps one project scope across two synthetic files, scopes all macros and separates another root', async () => {
+        vi.stubGlobal('__TAURI_INTERNALS__', {});
+        vi.stubGlobal('localStorage', {});
         mocks.config.mockResolvedValue(JSON.stringify({ storage: { scope: 'original-provider' } }));
         const first = PreviewBootstrap(undefined, '/A/first.zvn'); await vi.waitFor(() => expect(mocks.bootstrap).toHaveBeenCalledOnce());
         const a = mocks.bootstrap.mock.calls[0][0]; first();
@@ -217,14 +221,61 @@ describe('preview bootstrap lifetime', () => {
         const third = PreviewBootstrap(undefined, '/B/first.zvn'); await vi.waitFor(() => expect(mocks.bootstrap).toHaveBeenCalledTimes(3));
         const c = mocks.bootstrap.mock.calls[2][0];
         expect(a.authoredReadStorageKey).toBe(b.authoredReadStorageKey); expect(a.authoredReadStorageKey).not.toBe(c.authoredReadStorageKey);
-        for (const options of [a, b, c]) { expect(options.untrackedReadScenes).toEqual(['preview']); expect(options.macros).toEqual({ conversation: [] }); expect(options.config?.storage).toEqual({ scope: 'original-provider' }); }
+        for (const options of [a, b, c]) { expect(options.untrackedReadScenes).toEqual(['preview']); expect(options.macros).toEqual({ conversation: [] }); expect(options.config?.storage).toEqual({ scope: 'original-provider' }); expect(options.defaultStorage).toBeUndefined(); }
         third();
     });
 
-    it('keeps visual preview available with tracking off when crypto is unavailable', async () => {
+    it('reuses the existing native Preview slot key for plain and compressed saves', async () => {
+        const key = 'zerith_save_1';
+        const oldSave = '{"saveSchemaVersion":2}';
+        const slots = new Map([[key, oldSave]]);
+        vi.stubGlobal('__TAURI_INTERNALS__', {});
+        vi.stubGlobal('localStorage', {
+            getItem: (name: string) => slots.get(name),
+            removeItem: (name: string) => slots.delete(name),
+            setItem: (name: string, value: string) => {
+                if (value.length > 1024) throw new DOMException('Storage is full.', 'QuotaExceededError');
+                slots.set(name, value);
+            },
+        });
+        const cleanup = PreviewBootstrap();
+        await vi.waitFor(() => expect(mocks.published).toBeDefined());
+        const options = mocks.bootstrap.mock.calls[0][0];
+        expect(options.config?.storage).toBeUndefined();
+        const storage = options.defaultStorage;
+        expect(storage?.getItem(key)).toBe(oldSave);
+        const fullSave = JSON.stringify({ rollback: { frames: Array.from({ length: 300 }, () => 'Le café 🚆') }, saveSchemaVersion: 3 });
+        storage?.setItem(key, fullSave);
+        expect(slots.get(key)).toMatch(/^zerith:zlib:1:/u);
+        expect(storage?.getItem(key)).toBe(fullSave);
+        expect([...slots.keys()]).toEqual([key]);
+        cleanup();
+    });
+
+    it('leaves default browser Preview storage to Core', async () => {
+        vi.stubGlobal('localStorage', {});
+        const cleanup = PreviewBootstrap();
+        await vi.waitFor(() => expect(mocks.published).toBeDefined());
+        const options = mocks.bootstrap.mock.calls[0][0];
+        expect(options.defaultStorage).toBeUndefined();
+        expect(options.config?.storage).toBeUndefined();
+        cleanup();
+    });
+
+    it('publishes the idle engine without installing or entering the preview scene', async () => {
+        const native = engine();
+        mocks.bootstrap.mockResolvedValue(native as unknown as Engine);
+        const cleanup = PreviewBootstrap(undefined, '/A/closing.zerith', [{ speaker: '', text: 'Opening', type: 'dialogue' }]);
+        await vi.waitFor(() => expect(mocks.published).toBe(native));
+        expect(native.scenes.addScene).not.toHaveBeenCalled();
+        expect(native.scenes.jumpToScene).not.toHaveBeenCalled();
+        cleanup();
+    });
+
+    it('keeps the preview engine available with tracking off when crypto is unavailable', async () => {
         vi.stubGlobal('crypto', {}); const cleanup = PreviewBootstrap(); await vi.waitFor(() => expect(mocks.published).toBeDefined());
         const options = mocks.bootstrap.mock.calls[0][0]; expect(options.authoredReadTracking).toBe(false); expect(options.authoredReadStorageKey).toBeUndefined();
-        expect(getPreviewReadStatus(mocks.published!)).toEqual({ enabled: false }); expect(Reflect.get(mocks.published!.scenes, 'addScene')).toHaveBeenCalledWith('preview', []); cleanup();
+        expect(getPreviewReadStatus(mocks.published!)).toEqual({ enabled: false }); cleanup();
     });
 
     it('refuses a pending scope after a project switch without publishing or starting bootstrap', async () => {

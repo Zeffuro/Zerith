@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-glib = { path = "../.." }
+glib = "0.22.11"
 
 [lib]
 path = "lib.rs"

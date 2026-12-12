@@ -14,6 +14,7 @@ import {
 import { type FsDirectoryEntry, fsDirname, fsJoin, fsReadDirectory, fsReadTextFile, fsWriteTextFile } from '../../../services/fs';
 import { openAudiosheetEntry, openProjectEntry } from '../../../services/openProjectEntry';
 import { toProjectAssetUrl } from '../../../services/referenceScanner';
+import { ASSET_REFACTOR_DIRECTORY } from '../../../services/savedProjectInventory';
 import { executeExternalProjectTreeRefreshAction } from '../../../store/actions/projectTreeActions';
 import { useProjectStore } from '../../../store/storeBootstrap';
 import { useEditorStore } from '../../../store/useEditorStore';
@@ -25,6 +26,8 @@ import { getSheetDescriptorPath, isSheetDescriptor } from '../../../utils/assetD
 import { AUDIO_EXT, getExtension, IMG_EXT } from '../../../utils/assetTypes';
 import { ConfirmDialog } from '../../ConfirmDialog';
 import { contextMenuAnchor, isContextMenuKey } from '../KeyboardContextMenu';
+import { AssetRefactorPreviewDialog } from './AssetRefactorPreviewDialog';
+import { AssetRefactorRecovery } from './AssetRefactorRecovery';
 import {
     ExplorerContextMenu,
     type ExplorerContextMenuState,
@@ -93,9 +96,10 @@ export function Explorer() {
 
             {projectPath ? (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
+                    <AssetRefactorRecovery key={projectPath} projectPath={projectPath} treeRevision={treeRevision} uiScale={uiScale} />
                     <ProjectRootNode projectPath={projectPath} uiScale={uiScale} />
 
-                    {files.map((file) => (
+                    {files.filter(file => file.name.toLowerCase() !== ASSET_REFACTOR_DIRECTORY).map((file) => (
                         <FileNode entry={file} key={`${projectPath}:${file.name}:${treeRevision}`} level={1} parentPath={projectPath} />
                     ))}
                 </div>
@@ -134,6 +138,7 @@ function FileNode({
     const [isRenaming, setIsRenaming] = useState(false);
     const [renameDraft, setRenameDraft] = useState(entry.name);
     const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+    const [assetPreview, setAssetPreview] = useState<string>();
 
     const [createMode, setCreateMode] = useState<CreateMode>();
     const [createDraft, setCreateDraft] = useState('');
@@ -337,6 +342,10 @@ function FileNode({
                             await openProjectEntry(fullPath, entry.name, { forceView: 'timeline' });
                             break;
                         }
+                        case 'previewAssetChange': {
+                            if (assetUrl) setAssetPreview(assetUrl);
+                            break;
+                        }
                         case 'rename': {
                             setIsRenaming(true);
                             setRenameDraft(entry.name);
@@ -439,6 +448,7 @@ function FileNode({
             </div>
 
             <ExplorerContextMenu menu={context} uiScale={uiScale} />
+            {assetPreview && projectPath && <AssetRefactorPreviewDialog assetUrl={assetPreview} onClose={() => setAssetPreview(undefined)} projectPath={projectPath} uiScale={uiScale} />}
 
             <ConfirmDialog
                 cancelText="Cancel"

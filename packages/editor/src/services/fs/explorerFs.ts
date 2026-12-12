@@ -101,12 +101,13 @@ export async function fsWriteBinaryFileExclusive(path: string, content: Uint8Arr
     await runAudioExportStep(isCurrent, () => adapter.writeBinaryFile(path, content));
 }
 
-export async function fsWriteTextFile(path: string, content: string, options?: FsTextWriteOptions, isCurrent?: () => boolean): Promise<void> {
+export async function fsWriteTextFile(path: string, content: string, options?: FsTextWriteOptions, isCurrent?: () => boolean, onWriteStart?: () => void): Promise<void> {
     const key = canonicalPathForComparison(path);
     const adapter = getFsAdapter();
     const previous = textWrites.get(key);
     const writing = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
         if (isCurrent && !isCurrent()) throw new Error('Project changed while saving. The current project was kept.');
+        onWriteStart?.();
         await adapter.writeTextFile(path, content, options);
     });
     textWrites.set(key, writing);

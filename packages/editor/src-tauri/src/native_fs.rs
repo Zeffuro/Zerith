@@ -1,10 +1,64 @@
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static WRITE_LOCK: Mutex<()> = Mutex::new(());
+const ATOMIC_WRITE_TEMP_PREFIX: &str = ".zerith-write-";
+const ATOMIC_WRITE_TEMP_SUFFIX: &str = ".tmp";
+const ATOMIC_WRITE_TEMP_RANDOM_LEN: usize = 12;
+const ATOMIC_WRITE_TEMP_HISTORY_LIMIT: usize = 64;
+const ATOMIC_WRITE_TEMP_HISTORY_AGE: Duration = Duration::from_secs(2);
+static ATOMIC_WRITE_TEMPS: Mutex<VecDeque<(PathBuf, Instant)>> = Mutex::new(VecDeque::new());
+
+fn is_atomic_write_temp_name(name: &str) -> bool {
+    name.strip_prefix(ATOMIC_WRITE_TEMP_PREFIX)
+        .and_then(|name| name.strip_suffix(ATOMIC_WRITE_TEMP_SUFFIX))
+        .is_some_and(|random| {
+            random.len() == ATOMIC_WRITE_TEMP_RANDOM_LEN
+                && random.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+}
+
+pub(crate) fn is_atomic_write_temp_path(path: &Path) -> bool {
+    if !path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_atomic_write_temp_name)
+    {
+        return false;
+    }
+    ATOMIC_WRITE_TEMPS.lock().is_ok_and(|temps| {
+        temps
+            .iter()
+            .rev()
+            .take_while(|(_, created)| created.elapsed() < ATOMIC_WRITE_TEMP_HISTORY_AGE)
+            .any(|(temp, _)| temp == path)
+    })
+}
+
+fn create_atomic_write_temp(parent: &Path) -> io::Result<tempfile::NamedTempFile> {
+    let canonical_parent = parent.canonicalize().ok();
+    // Register the exact name before the watcher can classify its create event.
+    let mut temps = ATOMIC_WRITE_TEMPS.lock().ok();
+    let temporary = tempfile::Builder::new()
+        .prefix(ATOMIC_WRITE_TEMP_PREFIX)
+        .suffix(ATOMIC_WRITE_TEMP_SUFFIX)
+        .rand_bytes(ATOMIC_WRITE_TEMP_RANDOM_LEN)
+        .tempfile_in(parent)?;
+    if let (Some(temps), Some(parent), Some(name)) =
+        (&mut temps, canonical_parent, temporary.path().file_name())
+    {
+        if temps.len() == ATOMIC_WRITE_TEMP_HISTORY_LIMIT {
+            temps.pop_front();
+        }
+        temps.push_back((parent.join(name), Instant::now()));
+    }
+    Ok(temporary)
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,7 +152,7 @@ pub(crate) fn write_atomic_bytes(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    let mut temporary = create_atomic_write_temp(parent)?;
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
     if let Ok(metadata) = fs::metadata(path) {

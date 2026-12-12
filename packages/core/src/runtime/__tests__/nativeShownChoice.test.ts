@@ -59,7 +59,6 @@ beforeEach(() => {
     vi.spyOn(ChoiceRenderer.prototype, 'destroy').mockImplementation(function (this: ChoiceRenderer) {
         const callback = render.destroy;
         render.destroy = undefined;
-        // eslint-disable-next-line unicorn/no-this-outside-of-class -- Preserve the real renderer receiver.
         destroyRenderer.call(this);
         callback?.();
     });

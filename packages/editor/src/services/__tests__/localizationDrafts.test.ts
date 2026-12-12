@@ -562,6 +562,22 @@ describe('localization guarded saves and inline manifests', () => {
 });
 
 describe('new locale creation safety', () => {
+    it('can add a locale after closing a modified manifest and reopening its saved bytes', async () => {
+        const workbench = useWorkbenchStore.getState();
+        const manifest = { id: 'manifest', kind: 'manifest' as const, path: manifestPath, textContent: disk.get(manifestPath), title: 'game.json' };
+        workbench.openOrFocusTab(manifest);
+        workbench.updateTabContent(manifest.id, '{invalid');
+        await expect(createLocalizationLocale('fr', { ...en, locale: 'fr' })).rejects.toThrow('unsaved');
+        expect(mocks.write).not.toHaveBeenCalled();
+
+        workbench.closeTab(manifest.id);
+        workbench.openOrFocusTab(manifest);
+        expect(useProjectStore.getState().isFileDirty(manifestPath)).toBe(false);
+        await createLocalizationLocale('fr', { ...en, locale: 'fr' });
+        expect(mocks.write.mock.calls.map(call => call[0])).toEqual(['/Game/locales/fr.json', manifestPath]);
+        expect(JSON.parse(disk.get(manifestPath)!) as unknown).toMatchObject({ localization: { locales: { fr: '/locales/fr.json' } } });
+    });
+
     it('creates the bundle before a guarded manifest reference and reconciles a clean manifest tab', async () => {
         const baseline = disk.get(manifestPath)!;
         useWorkbenchStore.getState().openOrFocusTab({ id: 'manifest', kind: 'manifest', path: manifestPath, textContent: baseline, title: 'game.json' });

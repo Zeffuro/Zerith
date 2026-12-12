@@ -51,6 +51,14 @@
       "types": "./dist/utils/ContentCompiler.d.ts",
       "import": "./dist/utils/ContentCompiler.js"
     },
+    "./utils/DesktopSaveStorage": {
+      "types": "./dist/utils/DesktopSaveStorage.d.ts",
+      "import": "./dist/utils/DesktopSaveStorage.js"
+    },
+    "./utils/ReleaseReadiness": {
+      "types": "./dist/utils/ReleaseReadiness.d.ts",
+      "import": "./dist/utils/ReleaseReadiness.js"
+    },
     "./utils/Localization": {
       "types": "./dist/utils/Localization.d.ts",
       "import": "./dist/utils/Localization.js"
@@ -65,13 +73,14 @@
     "build": "vite build && tsc -p tsconfig.build.json && node ../../scripts/fix-package-declarations.mjs dist"
   },
   "dependencies": {
-    "@pixi/sound": "^6.0.2",
+    "@pixi/sound": "^6.2.0",
+    "fflate": "^0.8.4",
     "gsap": "^3.15.1",
     "pixi.js": "^8.23.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "typescript": "^6.0.3",
-    "vite": "^8.3.8"
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
   }
 }

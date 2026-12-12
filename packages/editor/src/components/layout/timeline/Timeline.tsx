@@ -1,10 +1,11 @@
 import type { GameManifest } from '@zeffuro/zerith-core';
 
-import { MouseEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { NonMacroEditorCommandType, PluginNode } from '../../../plugins/types';
 import type { ScriptPath } from '../../../utils/scriptPathUtilities';
 import type { ContextMenuAnchor } from '../KeyboardContextMenu';
+import type { TimelineMinimapRow } from './TimelineMinimap';
 
 import { usePluginRegistry } from '../../../hooks/usePluginRegistry';
 import { createDefaultCommand, getAllPlugins, getPlugin } from '../../../plugins/commandPlugins';
@@ -21,13 +22,14 @@ import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 import { resolveComponentScale, editorTheme as t } from '../../../theme/editorTheme';
 import { ConfirmDialog } from '../../ConfirmDialog';
 import { MacroAuthoringBar } from './MacroAuthoringBar';
-import { resolveGraphLabelInsertion, resolveMissingGraphLabelCreations, summarizeSceneComposer } from './sceneComposerModel';
+import { resolveGraphLabelInsertion, resolveMissingGraphLabelCreations, summarizeSceneComposer, summarizeSceneGraph } from './sceneComposerModel';
+import { TimelineBranchRow } from './TimelineBranchRow';
 import { TimelineCommandBar } from './TimelineCommandBar';
 import { type CommandContextMenuState, TimelineCommandContextMenu } from './TimelineCommandContextMenu';
 import { TimelineDropZone } from './TimelineDropZone';
-import { TimelineEmptyState } from './TimelineEmptyState';
-import { TimelineMinimap, type TimelineMinimapRow } from './TimelineMinimap';
 import { TimelineNode } from './TimelineNode';
+import { flattenTimelineRows, type TimelineRow } from './timelineRows';
+import { TimelineRowsViewport } from './TimelineRowsViewport';
 import { TimelineSceneComposerPanel } from './TimelineSceneComposerPanel';
 import { TimelineSearchBar } from './TimelineSearchBar';
 import { TimelineTypeFilterChips } from './TimelineTypeFilterChips';
@@ -36,24 +38,8 @@ import { useTimelineSearch } from './useTimelineSearch';
 import { useTimelineSelection } from './useTimelineSelection';
 import './Timeline.css';
 
-type FlattenContext = {
-    collapsed: Record<string, boolean>;
-    isSearching: boolean;
-};
-
-type FlattenNode = {
-    node: PluginNode;
-    path: ScriptPath;
-};
-
-type TimelineBranch = {
-    nodes: PluginNode[];
-    path: ScriptPath;
-};
-
-
 export function Timeline() {
-    usePluginRegistry();
+    const pluginRevision = usePluginRegistry();
     const globalUiScale = useEditorStore((state) => state.uiScale);
     const timelineScale = useSettingsStore((state) => state.timelineScale);
     const uiScale = resolveComponentScale(globalUiScale, timelineScale);
@@ -96,14 +82,12 @@ export function Timeline() {
         sameArrayPath,
     } = useTimelineDragDrop();
 
-    const {
-        addNode,
-        addNodeAtPath,
-        deleteNodeByPath,
-        deleteNodesByPaths,
-        rootScript,
-        selectedNodeIndex,
-    } = useScriptStore();
+    const addNode = useScriptStore(state => state.addNode);
+    const addNodeAtPath = useScriptStore(state => state.addNodeAtPath);
+    const deleteNodeByPath = useScriptStore(state => state.deleteNodeByPath);
+    const deleteNodesByPaths = useScriptStore(state => state.deleteNodesByPaths);
+    const rootScript = useScriptStore(state => state.rootScript);
+    const selectedNodeIndex = useScriptStore(state => state.selectedNodeIndex);
 
     const allPlugins = getAllPlugins();
     const commandMenuItems = useMemo(
@@ -116,7 +100,6 @@ export function Timeline() {
     const [typeFilter, setTypeFilter] = useState('all');
 
     const timelineRootReference = useRef<HTMLDivElement | null>(null);
-    const timelineScrollReference = useRef<HTMLDivElement | null>(null);
     const searchInputId = 'timeline-search-input';
 
     const rootNodes = useMemo(() => {
@@ -135,18 +118,22 @@ export function Timeline() {
             .toSorted((a, b) => a.type.localeCompare(b.type));
     }, [rootNodes]);
 
-    const sceneComposerSnapshot = useMemo(() => {
+    const sceneComposerGraph = useMemo(() => {
         if (editingAllMacrosFile) {
             return;
         }
 
-        return summarizeSceneComposer(rootNodes, {
+        return summarizeSceneGraph(rootNodes, {
             knownScenes: Object.keys(scenes),
             macros: macroEntries,
             sceneName: resolveActiveSceneName(manifest, projectPath, activeFile),
-            selectedPaths: selectedNodePaths,
         });
-    }, [activeFile, editingAllMacrosFile, macroEntries, manifest, projectPath, rootNodes, scenes, selectedNodePaths]);
+    }, [activeFile, editingAllMacrosFile, macroEntries, manifest, projectPath, rootNodes, scenes]);
+
+    const sceneComposerSnapshot = useMemo(() => sceneComposerGraph && summarizeSceneComposer(rootNodes, {
+        macros: macroEntries,
+        selectedPaths: selectedNodePaths,
+    }, sceneComposerGraph), [macroEntries, rootNodes, sceneComposerGraph, selectedNodePaths]);
 
     const {
         activeMatchDisplayIndex,
@@ -162,15 +149,17 @@ export function Timeline() {
     const validationEntries = useMemo(() => Object.entries(validationErrors), [validationErrors]);
     const validationIssueCount = useMemo(() => countValidationMessages(validationEntries), [validationEntries]);
 
-    const minimapRows = useMemo<TimelineMinimapRow[]>(() => {
-        const renderedNodes = flattenRenderedNodes(visibleRoot, {
-            collapsed,
-            isSearching,
-        });
+    const { commands, indices, rows } = useMemo(
+        () => flattenTimelineRows(visibleRoot, collapsed, isSearching),
+        // Branch metadata can change with the plugin registry.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [collapsed, isSearching, pluginRevision, visibleRoot],
+    );
 
+    const minimapRows = useMemo<TimelineMinimapRow[]>(() => {
         const activeBreakpointSet = new Set<number>(activeFile ? (breakpoints[activeFile] ?? []) : []);
 
-        return renderedNodes.map(({ node, path }, index) => {
+        return commands.map(({ key, node, path }, index) => {
             const plugin = getPlugin(node.type);
             const commandIndex = path.length === 1 && typeof path[0] === 'number' ? path[0] : undefined;
 
@@ -179,40 +168,11 @@ export function Timeline() {
                 hasBreakpoint: commandIndex !== undefined && activeBreakpointSet.has(commandIndex),
                 index,
                 isActiveExecution: samePath(path, activeExecutionPath ?? []),
-                pathKey: path.join('.'),
+                pathKey: key,
                 typeLabel: plugin.label,
             };
         });
-    }, [activeExecutionPath, activeFile, breakpoints, collapsed, isSearching, visibleRoot]);
-
-    const [scrollMetrics, setScrollMetrics] = useState({
-        clientHeight: 1,
-        scrollHeight: 1,
-        scrollTop: 0,
-    });
-    const maxScrollTop = Math.max(1, scrollMetrics.scrollHeight - scrollMetrics.clientHeight);
-
-    const refreshScrollMetrics = useCallback(() => {
-        const element = timelineScrollReference.current;
-        if (!element) return;
-
-        const next = {
-            clientHeight: Math.max(1, element.clientHeight),
-            scrollHeight: Math.max(1, element.scrollHeight),
-            scrollTop: Math.max(0, element.scrollTop),
-        };
-
-        setScrollMetrics((previous) => {
-            if (
-                previous.clientHeight === next.clientHeight
-                && previous.scrollHeight === next.scrollHeight
-                && previous.scrollTop === next.scrollTop
-            ) {
-                return previous;
-            }
-            return next;
-        });
-    }, []);
+    }, [activeExecutionPath, activeFile, breakpoints, commands]);
 
     const resolveValidationDetails = useCallback((nodePath: ScriptPath) => {
         if (validationEntries.length === 0) {
@@ -310,40 +270,8 @@ export function Timeline() {
         else setLastScriptView('timeline');
     }, [editingAllMacrosFile, setLastMacrosView, setLastScriptView]);
 
-    useEffect(() => {
-        const firstSelectedPath = selectedNodePaths[0];
-        if (!firstSelectedPath) return;
-
-        const key = firstSelectedPath.join('.');
-        const root = timelineRootReference.current;
-        if (!root) return;
-
-        const nodes = root.querySelectorAll<HTMLElement>('[data-node-path]');
-        const target = [...nodes].find((node) => node.dataset.nodePath === key);
-        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, [selectedNodePaths]);
-
-    useEffect(() => {
-        const element = timelineScrollReference.current;
-        if (!element) return;
-
-        const onScroll = () => refreshScrollMetrics();
-        element.addEventListener('scroll', onScroll, { passive: true });
-        globalThis.addEventListener('resize', onScroll);
-        queueMicrotask(onScroll);
-
-        return () => {
-            element.removeEventListener('scroll', onScroll);
-            globalThis.removeEventListener('resize', onScroll);
-        };
-    }, [refreshScrollMetrics]);
-
-    useEffect(() => {
-        queueMicrotask(() => refreshScrollMetrics());
-    }, [refreshScrollMetrics, visibleRoot]);
-
     const toggleCollapse = useCallback((path: ScriptPath) => {
-        const key = pathKey(path);
+        const key = path.join('.');
         setCollapsed((previous) => ({ ...previous, [key]: !previous[key] }));
     }, []);
 
@@ -370,6 +298,7 @@ export function Timeline() {
                 });
             },
             onClose: () => setContextMenu(undefined),
+            pathKey: path.join('.'),
         });
     }, [editingAllMacrosFile, requestDelete, triggerPlayFrom]);
 
@@ -614,40 +543,44 @@ export function Timeline() {
         })();
     }, []);
 
-    const renderNode = (
-        node: PluginNode,
-        nodePath: ScriptPath,
-        parentArrayPath: ScriptPath,
-        indexInParent: number,
-        depth: number
-    ): ReactNode => {
-        const nodePrefix = nodePath.join('.');
+    const onToggleBreakpoint = useCallback((index: number) => {
+        if (activeFile) toggleBreakpoint(activeFile, index);
+    }, [activeFile, toggleBreakpoint]);
 
-        const { hasValidationError, validationMessage } = resolveValidationDetails(nodePath);
+    const dragDisabled = isSearching || typeFilter !== 'all';
+    const renderRow = (row: TimelineRow) => {
+        if (row.kind !== 'command') {
+            return (
+                <TimelineBranchRow
+                    dragDisabled={dragDisabled}
+                    dropIndicator={dropIndicator}
+                    onDragOver={handleNodeDragOver}
+                    onDrop={handleNodeDrop}
+                    row={row}
+                    sameArrayPath={sameArrayPath}
+                    uiScale={uiScale}
+                />
+            );
+        }
 
-        const dragDisabled = isSearching || typeFilter !== 'all';
-        const hasBreakpoint = Boolean(
-            activeFile
-            && nodePath.length === 1
-            && typeof nodePath[0] === 'number'
-            && breakpoints[activeFile]?.includes(nodePath[0])
-        );
-        const isActiveExecution = samePath(nodePath, activeExecutionPath ?? []);
+        const { depth, hasBranches, index, isCollapsed, key, node, parentPath, path } = row;
+        const { hasValidationError, validationMessage } = resolveValidationDetails(path);
+        const hasBreakpoint = Boolean(activeFile && depth === 0 && breakpoints[activeFile]?.includes(index));
 
         return (
             <TimelineNode
                 depth={depth}
                 dragDisabled={dragDisabled}
                 dropIndicator={dropIndicator}
+                hasBranches={hasBranches}
                 hasBreakpoint={hasBreakpoint}
                 hasLikelyIssue={!editingAllMacrosFile && hasLikelyIssue(node)}
                 hasValidationError={hasValidationError}
-                indexInParent={indexInParent}
-                isActiveExecution={isActiveExecution}
-                isCollapsed={isSearching ? false : collapsed[pathKey(nodePath)]}
-                key={nodePrefix}
+                indexInParent={index}
+                isActiveExecution={samePath(path, activeExecutionPath ?? [])}
+                isCollapsed={isCollapsed}
                 node={node}
-                nodePath={nodePath}
+                nodePath={path}
                 onClickNode={onNodeClick}
                 onContextMenuNode={onContextMenuNode}
                 onDeleteRoot={handleDeleteRootNode}
@@ -656,17 +589,13 @@ export function Timeline() {
                 onDragStart={handleNodeDragStart}
                 onDrop={handleNodeDrop}
                 onPlayFrom={triggerPlayFrom}
-                onToggleBreakpoint={(index: number) => {
-                    if (!activeFile) return;
-                    toggleBreakpoint(activeFile, index);
-                }}
+                onToggleBreakpoint={onToggleBreakpoint}
                 onToggleCollapse={toggleCollapse}
-                parentArrayPath={parentArrayPath}
-                renderChild={renderNode}
+                parentArrayPath={parentPath}
                 sameArrayPath={sameArrayPath}
                 searchQuery={query}
-                selected={selectedKeys.has(nodePrefix)}
-                selectedNodeIndex={selectedNodeIndex}
+                selected={selectedKeys.has(key)}
+                selectedNodeIndex={depth === 0 && selectedNodeIndex === index ? index : undefined}
                 uiScale={uiScale}
                 validationMessage={validationMessage}
             />
@@ -676,6 +605,7 @@ export function Timeline() {
     return (
         <div
             aria-label="Command Timeline"
+            data-command-count={commands.length}
             ref={timelineRootReference}
             role="region"
             style={{
@@ -692,6 +622,7 @@ export function Timeline() {
             tabIndex={0}
         >
             <div
+                className="zerith-timeline-controls zerith-scrollbar"
                 style={{
                     backgroundColor: t.bg.app,
                     display: 'flex',
@@ -768,52 +699,27 @@ export function Timeline() {
                     )}
             </div>
 
-            <div style={{ display: 'flex', flex: 1, gap: `${8 * uiScale}px`, minHeight: 0 }}>
-                <div
-                    className="zerith-scrollbar"
-                    ref={timelineScrollReference}
-                    style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        flexGrow: 1,
-                        gap: `${2 * uiScale}px`,
-                        minHeight: 0,
-                        overflowY: 'auto',
-                        userSelect: 'none',
-                        WebkitUserSelect: 'none',
-                    }}
-                >
-                    {visibleRoot.map(({ index, node }) => renderNode(node, [index], [], index, 0))}
-
-                    {!isSearching && typeFilter === 'all' && (
-                        <TimelineDropZone
-                            borderAccent={t.border.accent}
-                            dropIndicator={dropIndicator}
-                            onDragOver={handleNodeDragOver}
-                            onDrop={handleNodeDrop}
-                            rootCount={rootNodes.length}
-                            sameArrayPath={sameArrayPath}
-                            uiScale={uiScale}
-                        />
-                    )}
-
-                    {visibleRoot.length === 0 && <TimelineEmptyState />}
-                </div>
-
-                <TimelineMinimap
-                    onSeek={(ratio) => {
-                        const element = timelineScrollReference.current;
-                        if (!element) return;
-                        const maxScroll = Math.max(0, element.scrollHeight - element.clientHeight);
-                        element.scrollTop = maxScroll * ratio;
-                        refreshScrollMetrics();
-                    }}
-                    rows={minimapRows}
-                    uiScale={uiScale}
-                    viewportHeightRatio={scrollMetrics.clientHeight / scrollMetrics.scrollHeight}
-                    viewportStartRatio={scrollMetrics.scrollTop / maxScrollTop}
-                />
-            </div>
+            <TimelineRowsViewport
+                contextMenuPath={contextMenu?.pathKey}
+                endDropZone={dragDisabled ? undefined : (
+                    <TimelineDropZone
+                        borderAccent={t.border.accent}
+                        dropIndicator={dropIndicator}
+                        onDragOver={handleNodeDragOver}
+                        onDrop={handleNodeDrop}
+                        rootCount={rootNodes.length}
+                        sameArrayPath={sameArrayPath}
+                        uiScale={uiScale}
+                    />
+                )}
+                indices={indices}
+                minimapRows={minimapRows}
+                renderRow={renderRow}
+                revealScope={JSON.stringify([activeFile, isSearching, typeFilter])}
+                rows={rows}
+                selectedPaths={selectedNodePaths}
+                uiScale={uiScale}
+            />
 
             <ConfirmDialog
                 cancelText="Cancel"
@@ -840,37 +746,6 @@ function countValidationMessages(validationEntries: [string, string[]][]): numbe
     return validationEntries.reduce((total, [, messages]) => total + messages.length, 0);
 }
 
-function flattenRenderedNodes(
-    root: { index: number; node: PluginNode }[],
-    context: FlattenContext
-): FlattenNode[] {
-    const output: FlattenNode[] = [];
-
-    const visit = (node: PluginNode, nodePath: ScriptPath) => {
-        output.push({ node, path: nodePath });
-
-        const plugin = getPlugin(node.type) as { getBranches?: (node_: PluginNode) => TimelineBranch[] };
-        const branches = plugin.getBranches?.(node) ?? [];
-        if (branches.length === 0) return;
-
-        const isCollapsed = !context.isSearching && context.collapsed[pathKey(nodePath)];
-        if (isCollapsed) return;
-
-        for (const branch of branches) {
-            const branchArrayPath = [...nodePath, ...branch.path];
-            for (const [index, childNode] of branch.nodes.entries()) {
-                visit(childNode, [...branchArrayPath, index]);
-            }
-        }
-    };
-
-    for (const { index, node } of root) {
-        visit(node, [index]);
-    }
-
-    return output;
-}
-
 function getMinimapFallbackColor(type: string): string {
     const colors = [
         t.accent.blue,
@@ -894,10 +769,6 @@ function macroNode(name: string, commands: PluginNode[]) {
 
 function normalizePath(path: string): string {
     return path.replaceAll('\\', '/').replace(/\/+$/u, '').toLowerCase();
-}
-
-function pathKey(path: ScriptPath) {
-    return path.join('.');
 }
 
 function resolveActiveSceneName(

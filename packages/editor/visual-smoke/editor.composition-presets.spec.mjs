@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { unzipSync } from 'fflate';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 
 import { dock, mountFixture, openFixture, setup, test } from './authoringHelpers.mjs';
 
@@ -81,22 +81,26 @@ test('creates editable composition macros and plays them in Preview and the expo
     await create('camera-focus', 'focus_east', [
         ['Focal point X', '0.75'], ['Focal point Y', '0.5'], ['Zoom factor', '2'], ['Travel each way (ms)', '180'], ['Hold (ms)', '2100'],
     ]);
-    await create('caption', 'stage_caption', [['Text', caption], ['Display time (ms)', '1250']]);
-    await create('cut-in', 'insert_image', [['Cut-in image', '/assets/insert.svg'], [/Cut-in sprite ID/u, 'cue_insert'], ['Hold (ms)', '1250']]);
+    await create('caption', 'stage_caption', [['Text', caption], ['Display time (ms)', '2200']]);
+    await create('cut-in', 'insert_image', [['Cut-in image', '/assets/insert.svg'], [/Cut-in sprite ID/u, 'cue_insert'], ['Hold (ms)', '3000']]);
     await create('scene-transition', 'close_scene', [['New background', '/assets/ending.svg'], ['Fade out (ms)', '50'], ['Fade in (ms)', '50']]);
     expect(await readMacros()).toEqual(originalMacros);
+    const macrosDirty = () => page.evaluate(async path =>
+        (await import('/src/store/storeBootstrap.ts')).useProjectStore.getState().isFileDirty(path), macrosPath);
+    await expect.poll(macrosDirty).toBe(true);
     await page.keyboard.press('Control+s');
-    await expect.poll(async () => Object.keys(await readMacros())).toEqual([
+    await expect.poll(macrosDirty).toBe(false);
+    expect(Object.keys(await readMacros())).toEqual([
         '$schema', 'original_beat', 'focus_east', 'stage_caption', 'insert_image', 'close_scene',
     ]);
     const saved = {
         ...originalMacros,
         focus_east: [{ duration: 180, hold: 2100, motion: 'ease', type: 'camera', xRatio: 0.75, yRatio: 0.5, zoom: 2 }],
-        stage_caption: [{ duration: 1250, style: 'caption', text: caption, type: 'screen_text' }],
+        stage_caption: [{ duration: 2200, style: 'caption', text: caption, type: 'screen_text' }],
         insert_image: [
             { action: 'show', anchorX: 0.5, anchorY: 0.5, assetUrl: '/assets/insert.svg', duration: 140, fit: 'contain',
                 heightRatio: 0.72, id: 'cue_insert', transition: 'fade', type: 'sprite', widthRatio: 0.72, xRatio: 0.5, yRatio: 0.5, zIndex: 1000 },
-            { duration: 1250, type: 'wait' },
+            { duration: 3000, type: 'wait' },
             { action: 'hide', duration: 140, id: 'cue_insert', transition: 'fade', type: 'sprite' },
         ],
         close_scene: [
@@ -123,15 +127,16 @@ test('creates editable composition macros and plays them in Preview and the expo
             text: engine.stateManager.system.dialogue?.text,
         };
     });
-    await expect.poll(preview).toMatchObject({ scale: 1, settled: true, text: 'Ready for the shot.' });
+    const expectPreview = () => expect.poll(preview, { intervals: [100], timeout: 10_000 });
+    await expectPreview().toMatchObject({ scale: 1, settled: true, text: 'Ready for the shot.' });
     await page.evaluate(async () => {
         const { useEngineBridgeStore } = await import('/src/store/useEngineBridgeStore.ts');
         void useEngineBridgeStore.getState().engine.flow.playNext();
     });
-    await expect.poll(preview).toMatchObject({ scale: 2, uiScale: 1 });
-    await expect.poll(preview).toMatchObject({ scale: 1, screenText: expect.arrayContaining(['Stage note for the east wing']) });
-    await expect.poll(preview).toMatchObject({ scale: 1, sprites: ['cue_insert'], uiScale: 1 });
-    await expect.poll(preview).toMatchObject({ scale: 1, settled: true, sprites: [], text: 'The composition finished.' });
+    await expectPreview().toMatchObject({ scale: 2, uiScale: 1 });
+    await expectPreview().toMatchObject({ scale: 1, screenText: expect.arrayContaining(['Stage note for the east wing']) });
+    await expectPreview().toMatchObject({ scale: 1, sprites: ['cue_insert'], uiScale: 1 });
+    await expectPreview().toMatchObject({ scale: 1, settled: true, sprites: [], text: 'The composition finished.' });
     await page.getByTitle('Stop Preview', { exact: true }).click();
 
     await page.evaluate(async () => (await import('/src/store/useEditorStore.ts')).useEditorStore.getState().openExportGameModal());
@@ -157,22 +162,29 @@ test('creates editable composition macros and plays them in Preview and the expo
         await runtime.getByRole('button', { name: 'New Game', exact: true }).click({ timeout: 10_000 });
         const canvas = runtime.locator('#game-canvas');
         await expect(runtime.getByRole('status').filter({ hasText: 'Ready for the shot.' })).toHaveCount(1);
-        await expect.poll(() => centerPixel(runtime, canvas)).toEqual([0, 0, 255]);
+        const expectFrame = async (rgb, name) => {
+            let frame;
+            await expect.poll(async () => {
+                frame = await canvas.screenshot();
+                return centerPixel(runtime, frame);
+            }, { intervals: [100], timeout: 10_000 }).toEqual(rgb);
+            if (name) await writeFile(testInfo.outputPath(name), frame);
+        };
+        await expectFrame([0, 0, 255]);
         await runtime.keyboard.press('Space');
-        await expect.poll(() => centerPixel(runtime, canvas)).toEqual([255, 0, 0]);
-        await canvas.screenshot({ path: testInfo.outputPath('camera-focus.png') });
-        await expect(runtime.getByRole('status').filter({ hasText: 'Stage note for the east wing' })).toHaveCount(1);
-        await expect.poll(() => centerPixel(runtime, canvas)).toEqual([34, 221, 34]);
-        await expect(runtime.getByRole('status').filter({ hasText: 'The composition finished.' })).toHaveCount(1);
-        await expect.poll(() => centerPixel(runtime, canvas)).toEqual([255, 204, 0]);
+        await expectFrame([255, 0, 0], 'camera-focus.png');
+        await expect(runtime.getByRole('status').filter({ hasText: 'Stage note for the east wing' })).toHaveCount(1, { timeout: 10_000 });
+        await expectFrame([34, 221, 34], 'cut-in.png');
+        await expect(runtime.getByRole('status').filter({ hasText: 'The composition finished.' })).toHaveCount(1, { timeout: 10_000 });
+        await expectFrame([255, 204, 0]);
     } finally {
         await runtime.close();
     }
     expect(errors).toEqual([]);
 });
 
-async function centerPixel(page, canvas) {
-    const png = (await canvas.screenshot()).toString('base64');
+async function centerPixel(page, frame) {
+    const png = frame.toString('base64');
     return page.evaluate(async png => {
         const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
         const context = new OffscreenCanvas(1, 1).getContext('2d');

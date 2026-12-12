@@ -23,7 +23,7 @@ it('retains profile fonts/images/audio through editor descriptor hydration and t
     await mkdir(path.join(directory, 'assets'));
     const profiles = { fr: { font: { assetUrl: 'assets/fr.woff2', family: 'French' }, images: { 'assets/source.png': 'assets/fr.png' },
         voices: { ns: { line: { assetUrl: 'assets/voice.json', cue: 'one' } } } } };
-    const manifest = { localization: { profiles }, scenes: { A: [{ lineId: 'line', speaker: '', text: 'Source', type: 'dialogue' }] } };
+    const manifest = { localization: { profiles }, scenes: { A: [{ lineId: 'line', speaker: '', text: 'Source', type: 'dialogue' }] }, startScene: 'A' };
     const source = JSON.stringify(manifest);
     await writeFile(path.join(directory, 'game.json'), source);
     for (const file of ['fr.woff2', 'fr.png', 'voice.ogg']) await writeFile(path.join(directory, 'assets', file), new Uint8Array([1, 2, 3]));
@@ -45,6 +45,10 @@ it('retains profile fonts/images/audio through editor descriptor hydration and t
     await rm(path.join(directory, 'assets/voice.ogg'));
     await expect(prepareWebGameArtifacts(directory)).rejects.toThrow('Locale resource is unavailable: assets/voice.ogg');
     expect(() => compiler.compileGameContent(directory!)).toThrow('Locale resource is unavailable: assets/voice.ogg');
+    await writeFile(path.join(directory, 'assets/voice.json'), '{');
+    const descriptorError = 'game.json#localization.profiles: Locale voice descriptor is unavailable or invalid: assets/voice.json';
+    await expect(prepareWebGameArtifacts(directory)).rejects.toThrow(descriptorError);
+    expect(() => compiler.compileGameContent(directory!)).toThrow(descriptorError);
     expect(localeResourceReferences(manifest)).toEqual([
         { path: ['localization', 'profiles', 'fr', 'font', 'assetUrl'], url: 'assets/fr.woff2' },
         { path: ['localization', 'profiles', 'fr', 'images', 'assets/source.png'], url: 'assets/fr.png' },

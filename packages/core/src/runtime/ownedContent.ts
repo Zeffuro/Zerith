@@ -2,7 +2,7 @@ import type { BaseCommand, Script } from '../types';
 import type { ProvenanceUnit } from './provenancePacket';
 
 import { sourceFingerprint } from '../managers/flowContinuation';
-import { SchemaRegistry } from '../schemas';
+import { SchemaRegistry, StockCommandSchema } from '../schemas';
 import { snapshotBoundedJsonData } from '../utils/boundedJsonData';
 import { validateCommandBudgets } from './commandBudgets';
 import { registerExecutionEntryCatalog, retireExecutionEntryCatalog } from './executionEntryHold';
@@ -197,6 +197,17 @@ export function admitSavedCatalog(
     }
 }
 
+export function admitStockInspectionCatalog(scenes: Record<string, Script>, templates: Record<string, Script>): Record<string, Script> {
+    const copy = snapshotBoundedJsonData({ scenes, templates }, catalogLimits).data as unknown as { scenes: Record<string, Script>; templates: Record<string, Script> };
+    for (const [name, script] of [...Object.entries(copy.scenes), ...Object.entries(copy.templates)]) {
+        if (name.length > 4096) throw new Error('Invalid owned unit.');
+        const measured = snapshotBoundedJsonData(script, unitLimits);
+        if (!validateCommandBudgets(script, { spent: measured.nodes })) throw new Error('Owned command admission exceeds control limits.');
+        validateCommandShapes(script, StockCommandSchema, () => true);
+    }
+    return copy.scenes;
+}
+
 export function freezeOwned<T>(value: T): T {
     if (value !== null && typeof value === 'object') {
         for (const child of Object.values(value)) freezeOwned(child);
@@ -218,8 +229,12 @@ export function validateOwnedCommandSchemas(commands: readonly BaseCommand[]): v
     if (commands.length === 0) return;
     const revision = SchemaRegistry.revision;
     const schema = SchemaRegistry.getCommandSchema();
+    validateCommandShapes(commands, schema, () => revision === SchemaRegistry.revision);
+}
+
+function validateCommandShapes(commands: readonly BaseCommand[], schema: typeof StockCommandSchema, isCurrent: () => boolean): void {
     for (const command of commands) {
         if (typeof command.type !== 'string' || command.type.trim().length === 0 || command.type.length > 128
-            || !schema.safeParse(command).success || revision !== SchemaRegistry.revision) throw new Error('Owned command admission failed fresh validation or schemas changed.');
+            || !schema.safeParse(command).success || !isCurrent()) throw new Error('Owned command admission failed fresh validation or schemas changed.');
     }
 }

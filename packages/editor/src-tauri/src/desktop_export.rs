@@ -3,13 +3,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use tauri::Manager;
 use zip::write::SimpleFileOptions;
 
 const METADATA_NAME: &str = "zerith.desktop.json";
 const RUNTIME_VERSION: &str = "0.1.0";
+const ARCHIVE_NAME: &str = "game.zpack";
+const DESKTOP_RECEIPT_FILE: &str = "desktop-export-receipt.json";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +36,20 @@ struct RuntimeManifest {
 struct DesktopRuntime {
     executable: String,
     bytes: Vec<u8>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopReceipt<'a> {
+    format_version: u32,
+    artifacts: [ArtifactReceipt<'a>; 2],
+}
+
+#[derive(Serialize)]
+struct ArtifactReceipt<'a> {
+    path: &'a str,
+    size: u64,
+    sha256: String,
 }
 
 #[tauri::command]
@@ -178,20 +194,12 @@ fn package_game(
         request.zip = Some(false);
         request.zip_file = None;
         write_export(request)?;
-        write_payload(&out, &metadata)?;
-        let executable = out.join(&runtime.executable);
-        write_new(&executable, &runtime.bytes)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
-                .map_err(|error| error.to_string())?;
-        }
+        let executable = write_desktop_package(&out, &runtime, &metadata)?;
         Ok(DesktopExportResponse {
             out_directory: out.to_string_lossy().into_owned(),
             executable_path: executable.to_string_lossy().into_owned(),
             stderr: String::new(),
-            stdout: format!("Desktop game packaged at {}\nGame data: {}\nThe web folder is an optional diagnostic export. Distribute the player and game.zpack together.\n", executable.display(), out.join("game.zpack").display()),
+            stdout: format!("Desktop game packaged at {}\nGame data: {}\nIncluded desktop export receipt: {DESKTOP_RECEIPT_FILE}\nThe web folder is an optional diagnostic export. Distribute the player and game.zpack together.\n", executable.display(), out.join(ARCHIVE_NAME).display()),
         })
     })();
     result.map_err(|error: String| {
@@ -200,6 +208,43 @@ fn package_game(
             out.display()
         )
     })
+}
+
+fn write_desktop_package(
+    out: &Path,
+    runtime: &DesktopRuntime,
+    metadata: &Value,
+) -> Result<PathBuf, String> {
+    let archive = write_payload(out, metadata)?;
+    let executable = out.join(&runtime.executable);
+    write_new(&executable, &runtime.bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
+            .map_err(|error| error.to_string())?;
+    }
+    let receipt = DesktopReceipt {
+        format_version: 1,
+        artifacts: [
+            ArtifactReceipt {
+                path: &runtime.executable,
+                size: runtime.bytes.len() as u64,
+                sha256: hex::encode(Sha256::digest(&runtime.bytes)),
+            },
+            archive,
+        ],
+    };
+    let mut temporary = tempfile::NamedTempFile::new_in(out).map_err(|error| error.to_string())?;
+    serde_json::to_writer_pretty(&mut temporary, &receipt).map_err(|error| error.to_string())?;
+    temporary
+        .write_all(b"\n")
+        .and_then(|()| temporary.as_file().sync_all())
+        .map_err(|error| error.to_string())?;
+    temporary
+        .persist_noclobber(out.join(DESKTOP_RECEIPT_FILE))
+        .map_err(|error| format!("Cannot write desktop export receipt: {}", error.error))?;
+    Ok(executable)
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -294,7 +339,14 @@ fn collect_payload(
                 .any(|character| character.is_control() || "\\:%?#".contains(character))
             || lower.split('/').any(|segment| {
                 segment.is_empty()
-                    || matches!(segment, "." | ".." | ".dev_docs" | ".git" | "node_modules")
+                    || matches!(
+                        segment,
+                        "." | ".."
+                            | ".dev_docs"
+                            | ".git"
+                            | ".zerith-asset-refactor"
+                            | "node_modules"
+                    )
             })
         {
             return Err(format!("Unsafe desktop payload path: {relative}"));
@@ -314,7 +366,7 @@ fn collect_payload(
     Ok(())
 }
 
-fn write_payload(out: &Path, metadata: &Value) -> Result<(), String> {
+fn write_payload(out: &Path, metadata: &Value) -> Result<ArtifactReceipt<'static>, String> {
     let web = out.join("web");
     let mut paths = Vec::new();
     collect_payload(&web, &web, &mut paths)?;
@@ -332,9 +384,10 @@ fn write_payload(out: &Path, metadata: &Value) -> Result<(), String> {
         return Err("Desktop payload exceeds 100000 files or 4 GiB".to_owned());
     }
     let archive = OpenOptions::new()
+        .read(true)
         .write(true)
         .create_new(true)
-        .open(out.join("game.zpack"))
+        .open(out.join(ARCHIVE_NAME))
         .map_err(|error| error.to_string())?;
     let mut zip = zip::ZipWriter::new(archive);
     let options = SimpleFileOptions::default()
@@ -354,12 +407,32 @@ fn write_payload(out: &Path, metadata: &Value) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     zip.write_all(&metadata_bytes)
         .map_err(|error| error.to_string())?;
-    let file = zip.finish().map_err(|error| error.to_string())?;
+    let mut file = zip.finish().map_err(|error| error.to_string())?;
     file.sync_all().map_err(|error| error.to_string())?;
-    if file.metadata().map_err(|error| error.to_string())?.len() > 4 * 1024 * 1024 * 1024 {
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
+    if size > 4 * 1024 * 1024 * 1024 {
         return Err("Desktop archive exceeds 4 GiB".to_owned());
     }
-    Ok(())
+    file.rewind().map_err(|error| error.to_string())?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut bytes_read = 0;
+    loop {
+        let count = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+        bytes_read += count as u64;
+    }
+    if bytes_read != size {
+        return Err("Desktop archive length changed during packaging".to_owned());
+    }
+    Ok(ArtifactReceipt {
+        path: ARCHIVE_NAME,
+        size,
+        sha256: hex::encode(hash.finalize()),
+    })
 }
 
 #[cfg(test)]

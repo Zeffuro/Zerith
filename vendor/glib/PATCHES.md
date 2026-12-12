@@ -10,17 +10,15 @@ pointer populated by `g_variant_get_child` is mutable and passed as `&mut p`.
 This is the fix in [gtk-rs-core #1343](https://github.com/gtk-rs/gtk-rs-core/pull/1343),
 also backported by Debian in `rust-glib-0.18` 0.18.5-7.
 
-The crate version remains 0.18.5 for GTK3 compatibility. A version-only advisory
-match is not evidence that this backport is absent; verify the source patch and
-optimized iterator regression tests. Do not replace this with a GLib 0.20 override
-without migrating the GTK dependency stack.
+The Editor and Player use GTK 0.19 and upstream GLib 0.22.11, which includes
+the iterator fix. Neither app links this older backport.
 
-Run the optimized regression without the crate's unrelated development tools:
+Run the optimized regression against the GLib release used by both apps.
 
 ```sh
 cargo test --manifest-path vendor/glib/tests/security/Cargo.toml --locked --release
 ```
 
-`npm run test:native-patches` verifies original file hashes and the exact backport.
-The remaining `proc-macro-error` notice belongs to the GTK3 macro dependencies;
-it is compile-time maintenance debt and is not suppressed by this patch.
+`npm run test:native-patches` verifies the original files and exact backport,
+then checks that both app locks and the regression suite use the same upstream
+release and checksum.

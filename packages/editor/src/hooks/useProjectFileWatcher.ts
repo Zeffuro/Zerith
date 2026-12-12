@@ -27,7 +27,11 @@ export function useProjectFileWatcher() {
                 invoke,
                 listen,
                 onError: (error) => { console.error('Project file watcher failed:', error); },
-                refresh: () => executeExternalProjectTreeRefreshAction(projectPath),
+                refresh: async (changedPaths) => {
+                    if (useProjectStore.getState().projectGeneration === projectGeneration) {
+                        await executeExternalProjectTreeRefreshAction(projectPath, changedPaths);
+                    }
+                },
             });
         };
 

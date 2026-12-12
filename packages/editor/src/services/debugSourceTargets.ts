@@ -43,7 +43,6 @@ export function buildDebugSourceTargets(input: unknown): DebugSourceTargetIndex 
             let firstUnidentified: DebugSourcePath | undefined;
             let unidentified = 0;
             const selectors = new Map<string, { count: number; path: DebugSourcePath; selector: DebugSourceTarget['selector'] }>();
-            // eslint-disable-next-line unicorn/consistent-function-scoping -- Bind selectors to this authored unit.
             const select = (kind: 'label' | 'lineId', value: string, path: DebugSourcePath) => {
                 const key = tuple(kind, value), previous = selectors.get(key);
                 if (previous) previous.count++;
@@ -52,7 +51,6 @@ export function buildDebugSourceTargets(input: unknown): DebugSourceTargetIndex 
                     selectors.set(key, { count: 1, path, selector: Object.freeze({ kind, value }) });
                 }
             };
-            // eslint-disable-next-line unicorn/consistent-function-scoping -- Bind recursive traversal to this authored unit.
             const visit = (commands: unknown, prefix: DebugSourcePath, depth: number): void => {
                 if (depth > 64 || prefix.length > 255) throw new Error('Source nesting exceeds its limit.');
                 const length = array(commands, MAX_COMMANDS - counts.commands);

@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import { assertReleaseReady, createExportReceipt, EXPORT_RECEIPT_FILE, formatReleaseFinding } from '@zeffuro/zerith-core/utils/ReleaseReadiness';
 import { zipSync } from 'fflate';
 import { build } from 'vite';
 
-import { writeCompiledContentManifest } from './content-compiler.mjs';
-import { assertExportPaths, copyProjectPublicFiles } from './export-paths.mjs';
+import playerPackage from '../package.json' with { type: 'json' };
+import { compileGameContent, writeCompiledContentManifest } from './content-compiler.mjs';
+import { assertExportPaths, copyProjectPublicFiles, projectExportFiles } from './export-paths.mjs';
 
 function parseArgs(argv) {
     let base;
     let cachePolicy;
+    let check = false;
     let game;
     let outDir;
     let zip = false;
@@ -21,6 +25,11 @@ function parseArgs(argv) {
 
     for (let index = 0; index < argv.length; index += 1) {
         const arg = argv[index];
+
+        if (arg === '--check') {
+            check = true;
+            continue;
+        }
 
         if (arg === '--game' && argv[index + 1]) {
             game = argv[index + 1];
@@ -82,7 +91,7 @@ function parseArgs(argv) {
         }
     }
 
-    return { base, cachePolicy, game, outDir, zip, zipFile };
+    return { base, cachePolicy, check, game, outDir, zip, zipFile };
 }
 
 function toAbsolutePath(value, rootPath) {
@@ -105,7 +114,7 @@ function toZipEntryPath(rootDir, filePath) {
     return relativePath.split(path.sep).join('/');
 }
 
-function collectZipEntries(rootDir, currentDir, entries) {
+function* outputFiles(rootDir, currentDir = rootDir) {
     const dirEntries = fs.readdirSync(currentDir, { withFileTypes: true });
 
     for (const entry of dirEntries) {
@@ -113,7 +122,7 @@ function collectZipEntries(rootDir, currentDir, entries) {
         const fullPath = path.join(currentDir, entry.name);
 
         if (entry.isDirectory()) {
-            collectZipEntries(rootDir, fullPath, entries);
+            yield* outputFiles(rootDir, fullPath);
             continue;
         }
 
@@ -121,18 +130,38 @@ function collectZipEntries(rootDir, currentDir, entries) {
             continue;
         }
 
-        entries[toZipEntryPath(rootDir, fullPath)] = fs.readFileSync(fullPath);
+        yield [toZipEntryPath(rootDir, fullPath), fullPath];
     }
 }
 
-function createZipArchive(sourceDir, zipPath) {
-    const zipEntries = {};
-    collectZipEntries(sourceDir, sourceDir, zipEntries);
-
+function createZipArchive(zipEntries, zipPath) {
     const zipBuffer = zipSync(zipEntries, { level: 9 });
     fs.mkdirSync(path.dirname(zipPath), { recursive: true });
     fs.writeFileSync(zipPath, Buffer.from(zipBuffer));
 
+}
+
+async function writeExportReceipt(directory, readiness, target, projectFiles, zipEntries) {
+    const hashes = Object.create(null);
+    if (zipEntries) {
+        for (const [file, bytes] of Object.entries(zipEntries)) {
+            hashes[file] = { hash: createHash('sha256').update(bytes).digest('hex'), size: bytes.length };
+        }
+    } else {
+        for (const [file, absolute] of outputFiles(directory)) {
+            const digest = createHash('sha256');
+            let size = 0;
+            for await (const bytes of fs.createReadStream(absolute)) {
+                digest.update(bytes);
+                size += bytes.length;
+            }
+            hashes[file] = { hash: digest.digest('hex'), size };
+        }
+    }
+    const receipt = createExportReceipt(readiness, target, projectFiles, hashes);
+    const bytes = Buffer.from(`${JSON.stringify(receipt, undefined, 2)}\n`);
+    fs.writeFileSync(path.join(directory, EXPORT_RECEIPT_FILE), bytes, { flag: 'wx' });
+    if (zipEntries) zipEntries[EXPORT_RECEIPT_FILE] = bytes;
 }
 
 async function run() {
@@ -157,7 +186,6 @@ async function run() {
     }
 
     assertGamePath(gamePath);
-
     const gameName = path.basename(gamePath);
     const outputPath = toAbsolutePath(args.outDir, invocationRoot)
         ?? path.resolve(invocationRoot, 'dist', gameName);
@@ -165,7 +193,15 @@ async function run() {
     const zipPath = toAbsolutePath(args.zipFile, invocationRoot)
         ?? `${outputPath}.zip`;
 
-    assertExportPaths(gamePath, outputPath, args.zip ? zipPath : undefined);
+    if (!args.check) assertExportPaths(gamePath, outputPath, args.zip ? zipPath : undefined);
+    const cachePolicy = args.cachePolicy ?? 'hashed';
+    const sourceInventory = Array.from(projectExportFiles(gamePath), ({ relative }) => relative);
+    let readiness;
+    const onReleaseCheck = report => { readiness = report; };
+    compileGameContent(gamePath, { cachePolicy: 'none', projectFiles: sourceInventory, onReleaseCheck });
+    if (args.check) process.stdout.write(`${JSON.stringify(readiness, undefined, 2)}\n`);
+    assertReleaseReady(readiness);
+    if (args.check) return;
 
     process.env.ZERITH_GAME_DIR = gamePath;
     process.env.ZERITH_OUT_DIR = outputPath;
@@ -179,16 +215,24 @@ async function run() {
 
     const projectFiles = copyProjectPublicFiles(gamePath, outputPath);
     const { artifactPath, compiled } = writeCompiledContentManifest(outputPath, outputPath, {
-        cachePolicy: args.cachePolicy ?? 'hashed',
+        cachePolicy,
+        onReleaseCheck,
         projectFiles,
     });
+    assertReleaseReady(readiness);
+    const zipEntries = args.zip
+        ? Object.fromEntries(Array.from(outputFiles(outputPath), ([file, absolute]) => [file, fs.readFileSync(absolute)]))
+        : undefined;
+    await writeExportReceipt(outputPath, readiness, { base, cachePolicy, playerVersion: playerPackage.version, profile: 'cli-web' }, projectFiles, zipEntries);
+    for (const finding of readiness.findings) process.stderr.write(`${formatReleaseFinding(finding)}\n`);
 
     process.stdout.write(`Built game from ${gamePath} to ${outputPath} (base: ${base})\n`);
     process.stdout.write(`Compiled content manifest at ${artifactPath}\n`);
+    process.stdout.write(`Included export receipt: ${EXPORT_RECEIPT_FILE}\n`);
     process.stdout.write(`Compiled content cache: ${compiled.cache ? 'hashed local files' : 'disabled'}\n`);
 
-    if (args.zip) {
-        createZipArchive(outputPath, zipPath);
+    if (zipEntries) {
+        createZipArchive(zipEntries, zipPath);
         process.stdout.write(`Created zip archive at ${zipPath}\n`);
     }
 }

@@ -32,7 +32,7 @@ export function attachJointNarrativeRestore(token: PreparedJointModelRestore, pa
     plan.narrative = participants;
 }
 
-export function commitJointModelRestore(scene: object, flow: object, token: PreparedJointModelRestore): JointModelRestoreReceipt {
+export function commitJointModelRestore(scene: object, flow: object, token: PreparedJointModelRestore, requiredHistory?: { frames: number; historyCurrent?: () => boolean; restoreKind: string }): JointModelRestoreReceipt {
     const plan = plans.get(token);
     if (!plan || plan.scene !== scene || plan.flow !== flow) throw new Error('Joint restore plan is foreign, retired or already used.');
     plans.delete(token);
@@ -60,11 +60,14 @@ export function commitJointModelRestore(scene: object, flow: object, token: Prep
         stagedCurrent = sceneStage.current; stageDiagnostics = sceneStage.diagnostics;
     }
     const retained = historical?.current() ? historical : undefined;
+    if (requiredHistory && (!flowStage.admission || stageDiagnostics.length > 0
+        || (retained?.handles.length ?? 0) !== requiredHistory.frames)) throw new Error(`The ${requiredHistory.restoreKind} or its rollback history could not be restored exactly.`);
     if (retained) flowStage.state = retained.state;
     const receipt = Object.freeze({ diagnostics: Object.freeze([...plan.diagnostics, ...stageDiagnostics, ...(plan.narrative ? narrativeParticipantDiagnostics(plan.narrative) : [])]), historicalSources: retained?.handles ?? Object.freeze([]) });
     if (plan.reproducer && !plan.reproducer.current()) throw new Error('The preview snapshot owner changed during final validation.');
     if (!plan.currentScene.current() || !plan.currentFlow.current() || (plan.narrative && !narrativeParticipantsCurrent(plan.narrative)) || !stagedCurrent() || (plan.narrative && !narrativeParticipantsAudioCurrent(plan.narrative)) || !plan.currentScene.identity() || !plan.currentFlow.identity() || (plan.source && !plan.source.current()) || (plan.narrative && !narrativeParticipantsCurrent(plan.narrative, true))) throw new Error('Joint restore ownership changed during validation.');
     if (plan.narrative && !narrativeParticipantsOwnerCurrent(plan.narrative)) throw new Error('Engine restore ownership changed during validation.');
+    if (requiredHistory?.historyCurrent?.() === false) throw new Error(`Rollback history changed while preparing the ${requiredHistory.restoreKind}.`);
     // No user code, schemas, handlers, assets or notifications below this boundary.
     if (plan.narrative) narrativeParticipantsRetire(plan.narrative);
     adapters.scene.adopt(model);

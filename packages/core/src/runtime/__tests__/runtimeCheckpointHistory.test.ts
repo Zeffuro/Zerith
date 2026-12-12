@@ -22,8 +22,10 @@ describe('bounded narrative checkpoint history', () => {
         const h = fixture(); const previous = h.capture();
         const frame = { metadata: { scene: 'intro', text: 'Same' }, payload: h.history.read(previous, () => true).payload, scene: 'intro' };
         const token = h.history.prepareImport([frame, frame]); frame.payload.state.route = 'changed';
+        expect(token.current()).toBe(true);
         const sources = [{}, {}]; for (const source of sources) h.handles.add(source);
         h.history.commitImport(token, sources);
+        expect(token.current()).toBe(false);
         const entries = h.history.list(); expect(entries).toHaveLength(2); expect(entries[0].handle).not.toBe(entries[1].handle);
         expect(h.history.read(entries[0].handle, () => true).payload.state.route).toBe('left');
         expect(h.handles.has(h.history.read(entries[1].handle, () => true).source)).toBe(true);
@@ -57,6 +59,7 @@ describe('bounded narrative checkpoint history', () => {
         expect(() => h.history.prepareImport([{ ...frame, get scene() { return getter(); } }])).toThrow('data properties');
         expect(getter).not.toHaveBeenCalled();
         const token = h.history.prepareImport([frame]); const latest = h.capture('Newer'); const source = {}; h.handles.add(source);
+        expect(token.current()).toBe(false);
         expect(() => h.history.commitImport(token, [source])).toThrow('expired');
         expect(h.history.list().map(entry => entry.handle)).toEqual([previous, latest]);
     });

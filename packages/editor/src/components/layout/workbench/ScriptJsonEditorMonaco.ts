@@ -1,12 +1,6 @@
-import type * as Monaco from 'monaco-editor';
-
 import { configureSafeJsonCompletion, type JsonCompletionApi, type JsonCompletionService } from './safeJsonCompletion';
 
-export type MonacoThemeApi = {
-    editor: {
-        defineTheme: (themeName: string, themeData: Monaco.editor.IStandaloneThemeData) => void;
-        setTheme: (themeName: string) => void;
-    };
+export type MonacoJsonApi = {
     json?: JsonCompletionService & { jsonDefaults: { setDiagnosticsOptions: (options: ZerithJsonDiagnosticsOptions) => void } };
     KeyCode: {
         KeyS: number;
@@ -112,7 +106,7 @@ const ZERITH_JSON_SCHEMAS: ZerithJsonSchemaRegistration[] = [
     },
 ];
 
-export function configureZerithJsonDiagnostics(monaco: MonacoThemeApi): void {
+export function configureZerithJsonDiagnostics(monaco: MonacoJsonApi): void {
     configureSafeJsonCompletion(monaco.languages, monaco.json);
     monaco.json?.jsonDefaults.setDiagnosticsOptions({
         allowComments: true,
@@ -124,53 +118,6 @@ export function configureZerithJsonDiagnostics(monaco: MonacoThemeApi): void {
         trailingCommas: 'error',
         validate: true,
     });
-}
-
-export function createMonacoTheme(): Monaco.editor.IStandaloneThemeData {
-    return {
-        base: 'vs-dark',
-        colors: {
-            'editor.background': getMonacoColor('--editor-bg-input', '#1e1e1e'),
-            'editor.foreground': getMonacoColor('--editor-text-normal', '#d4d4d4'),
-            'editor.inactiveSelectionBackground': getMonacoColor('--editor-bg-hover', '#264f78'),
-            'editor.selectionBackground': getMonacoColor('--editor-bg-selected', '#264f78'),
-            'editorCursor.foreground': getMonacoColor('--editor-text-primary', '#ffffff'),
-            'editorGutter.background': getMonacoColor('--editor-bg-input', '#1e1e1e'),
-            'editorIndentGuide.activeBackground': getMonacoColor('--editor-border-normal', '#3c3c3c'),
-            'editorIndentGuide.background': getMonacoColor('--editor-border-subtle', '#2d2d2d'),
-            'editorLineNumber.activeForeground': getMonacoColor('--editor-text-primary', '#9ca3af'),
-            'editorLineNumber.foreground': getMonacoColor('--editor-text-muted', '#6b7280'),
-        },
-        inherit: true,
-        rules:[
-            { foreground: getMonacoColor('--editor-syntax-logic', '#9cdcfe'), token: 'string.key.json' },
-            { foreground: getMonacoColor('--editor-syntax-media', '#ce9178'), token: 'string.value.json' },
-            { foreground: getMonacoColor('--editor-syntax-flow', '#b5cea8'), token: 'number' },
-            { foreground: getMonacoColor('--editor-accent-blue', '#569cd6'), token: 'keyword.json' },
-            { fontStyle: 'italic', foreground: getMonacoColor('--editor-text-muted', '#6a9955'), token: 'comment' },
-        ],
-    };
-}
-
-function getMonacoColor(name: string, fallback: string): string {
-    let raw = fallback;
-    try {
-        const cssValue = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-        if (cssValue) raw = cssValue;
-    } catch (error_) {
-        void error_;
-    }
-
-    if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
-        return '#' + raw[1] + raw[1] + raw[2] + raw[2] + raw[3] + raw[3];
-    }
-
-    const rgbMatch = raw.match(/rgba?\s*\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
-    if (rgbMatch) {
-        return '#' + [1, 2, 3].map(index => Number(rgbMatch[index]).toString(16).padStart(2, '0')).join('').toLowerCase();
-    }
-
-    return raw;
 }
 
 function looseObjectSchema(

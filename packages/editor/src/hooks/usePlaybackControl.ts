@@ -2,11 +2,11 @@ import type { Engine, Script } from '@zeffuro/zerith-core';
 import type { RefObject } from 'react';
 
 import { captureNativeExecutionRunIdentity } from '@zeffuro/zerith-core';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { debugExecutionEpoch, isDebugExecutionOwned } from '../services/debugExecutionScope';
 import { refreshStoppedPreviewLocalization } from '../services/previewLocalization';
-import { getPreviewSourceGate, isPreviewExecutionCurrent, preparePreviewExecution } from '../services/previewSourceGate';
+import { discardPreviewContinuation, getPreviewSourceGate, isPreviewExecutionCurrent, preparePreviewExecution, resumePreviewHandoff } from '../services/previewSourceGate';
 import { findSourceDebugController } from '../services/sourceDebugController';
 import { useProjectStore } from '../store/storeBootstrap';
 import { useEngineBridgeStore } from '../store/useEngineBridgeStore';
@@ -80,7 +80,10 @@ export function usePlaybackControl({
     stepTrigger: number;
     stopTrigger: number;
 }) {
+    const handledPlayTrigger = useRef(playTrigger);
     useEffect(() => {
+        if (handledPlayTrigger.current === playTrigger) return;
+        handledPlayTrigger.current = playTrigger;
         if (usePlaytestStore.getState().request) return;
         if (engineReference.current && playTrigger > 0) {
             const container = containerReference.current;
@@ -103,6 +106,7 @@ export function usePlaybackControl({
         if (usePlaytestStore.getState().request) return;
         if (engineReference.current && stopTrigger > 0) {
             playbackRequestIdRef.current++;
+            discardPreviewContinuation();
             stopPreviewPlayback(engineReference.current, scriptRef.current);
             containerReference.current?.blur();
         }
@@ -119,8 +123,18 @@ export function usePlaybackControl({
         if (engine && resumeTrigger > 0) {
             const container = containerReference.current;
             const focusPreview = shouldFocusPreviewPlayback(container);
+            const gate = getPreviewSourceGate();
+            if (gate.transferReady || gate.transferring) {
+                const focused = container?.ownerDocument.activeElement;
+                void resumePreviewHandoff(engine).then(restored => {
+                    if (!restored || engineReference.current !== engine || getPreviewSourceGate().blocked || !engine.isStarted) return;
+                    if (focusPreview && container.ownerDocument.activeElement === focused) container.focus();
+                    engine.setInputEnabled(containerReference.current?.contains(document.activeElement) ?? false);
+                });
+                return;
+            }
             const epoch = debugExecutionEpoch(engine), identity = captureNativeExecutionRunIdentity(engine.flow);
-            const token = preparePreviewExecution(engine, 'preview resume', true);
+            const token = preparePreviewExecution(engine, 'preview resume', true, 'continue');
             const owns = () => engineReference.current === engine && debugExecutionEpoch(engine) === epoch && identity?.() !== false;
             if (!token || !owns()) return;
             const debuggerControl = findSourceDebugController(engine);
@@ -136,7 +150,7 @@ export function usePlaybackControl({
         const engine = engineReference.current;
         if (engine && stepTrigger > 0) {
             const epoch = debugExecutionEpoch(engine), identity = captureNativeExecutionRunIdentity(engine.flow);
-            if (!preparePreviewExecution(engine, 'preview step', true) || engineReference.current !== engine
+            if (!preparePreviewExecution(engine, 'preview step', true, 'continue') || engineReference.current !== engine
                 || debugExecutionEpoch(engine) !== epoch || identity?.() === false) return;
             if (findSourceDebugController(engine)?.pull().active) return;
             engine.step();

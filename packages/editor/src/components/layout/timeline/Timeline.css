@@ -2,7 +2,17 @@
     display: flex;
 }
 
+.zerith-timeline-window-row > [data-node-path] {
+    box-sizing: border-box;
+    height: 100%;
+}
+
 @container command-timeline (max-width: 26em) {
+    .zerith-timeline-controls {
+        max-height: max(50%, calc(100% - 16em));
+        overflow-y: auto;
+    }
+
     .zerith-timeline-minimap {
         display: none;
     }

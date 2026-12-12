@@ -9,7 +9,7 @@ import { isWriterScenePath } from './sceneDocuments/reader';
 export function localizationSourceProblem(): string | undefined {
     const project = useProjectStore.getState();
     if (!project.projectPath) return 'Open a project to review localization.';
-    const paths = [...Object.values(project.scenePaths).filter((path): path is string => typeof path === 'string')];
+    const paths = Object.values(project.scenePaths).filter((path): path is string => typeof path === 'string');
     if (typeof project.manifest?.macros === 'string') paths.push(resolveProjectFilePath(project.projectPath, project.manifest.macros));
     const tabs = useWorkbenchStore.getState().tabs;
     for (const path of paths) {

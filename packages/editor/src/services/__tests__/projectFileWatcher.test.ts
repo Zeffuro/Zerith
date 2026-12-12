@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { subscribeToProjectFileWatcher } from '../projectFileWatcher';
 
 function createDependencies() {
-    const callbacks: ((event: { payload: { generation: number; path: string } }) => void)[] = [];
+    const callbacks: ((event: { payload: { changedPaths?: null | string[]; generation: number; path: string } }) => void)[] = [];
     const unlisten = vi.fn();
     return {
         callbacks,
@@ -13,7 +13,7 @@ function createDependencies() {
             return Promise.resolve(unlisten);
         }),
         onError: vi.fn(),
-        refresh: vi.fn<() => Promise<void>>().mockResolvedValue(),
+        refresh: vi.fn<(paths?: readonly string[]) => Promise<void>>().mockResolvedValue(),
         unlisten,
     };
 }
@@ -91,14 +91,37 @@ describe('project watcher ownership and delivery', () => {
         deps.refresh.mockReturnValueOnce(pending.promise);
         const dispose = subscribeToProjectFileWatcher('/A', 10, deps);
         await Promise.resolve();
-        deps.callbacks[0]?.({ payload: { generation: 10, path: '/A' } });
+        deps.callbacks[0]?.({ payload: { changedPaths: ['scenes/intro.zerith'], generation: 10, path: '/A' } });
         await vi.advanceTimersByTimeAsync(200);
-        deps.callbacks[0]?.({ payload: { generation: 10, path: '/A' } });
+        deps.callbacks[0]?.({ payload: { changedPaths: ['assets/nested/portrait.webp'], generation: 10, path: '/A' } });
         await vi.advanceTimersByTimeAsync(500);
         expect(deps.refresh).toHaveBeenCalledOnce();
         pending.resolve();
         await vi.advanceTimersByTimeAsync(200);
         expect(deps.refresh).toHaveBeenCalledTimes(2);
+        expect(deps.refresh.mock.calls).toEqual([[['scenes/intro.zerith']], [['assets/nested/portrait.webp']]]);
+        dispose();
+    });
+
+    it('merges known paths within one batch and carries a rescan across later path events', async () => {
+        const deps = createDependencies();
+        const dispose = subscribeToProjectFileWatcher('/A', 10, deps);
+        await Promise.resolve();
+        const emit = (changedPaths?: string[]) => deps.callbacks[0]?.({ payload: { changedPaths, generation: 10, path: '/A' } });
+        emit(['scenes/a.zerith']);
+        emit(['scenes/a.zerith', 'scenes/b.zerith']);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(deps.refresh).toHaveBeenLastCalledWith(['scenes/a.zerith', 'scenes/b.zerith']);
+        emit(['scenes/a.zerith']);
+        emit();
+        emit(['scenes/b.zerith']);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(deps.refresh.mock.lastCall?.[0]).toBeUndefined();
+        emit(Array.from({ length: 64 }, (_, index) => `scenes/${index}.zerith`));
+        emit(['scenes/overflow.zerith']);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(deps.refresh).toHaveBeenCalledTimes(3);
+        expect(deps.refresh.mock.lastCall?.[0]).toBeUndefined();
         dispose();
     });
 });

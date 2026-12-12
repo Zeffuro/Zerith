@@ -68,12 +68,13 @@ export interface ProjectSessionSlice {
     files: FsDirectoryEntry[];
     isFileDirty: (filePath: string) => boolean;
     markFileDirty: (filePath: string) => void;
+    previewRevision: number;
     projectGeneration: number;
     projectPath: string | undefined;
     setActiveFile: (file: string, content: EditorNode[]) => void;
     setPathExpanded: (path: string, expanded: boolean) => void;
     setProject: (path: string | undefined, files: FsDirectoryEntry[], manifestData?: ProjectManifestData) => void;
-    setProjectFiles: (files: FsDirectoryEntry[]) => void;
+    setProjectFiles: (files: FsDirectoryEntry[], preservePreview?: boolean) => void;
     treeRevision: number;
 }
 

@@ -104,6 +104,19 @@ export function getDirtyAssetReferenceFiles(
     return [...dirtyReferenceFiles].toSorted((left, right) => left.localeCompare(right));
 }
 
+export function normalizeAssetReferenceForFile(
+    value: string,
+    request: NormalizeAssetReferenceForFileRequest,
+): string | undefined {
+    const { base } = splitCueSuffix(value);
+    const fileAssetUrl = toProjectAssetUrl(request.filePath, request.projectPath);
+    if (fileAssetUrl && isPlainRelativeAssetReference(base)) {
+        return normalizeAssetReference(joinAssetUrl(fileAssetUrl, base));
+    }
+
+    return normalizeAssetReference(base);
+}
+
 export async function prepareAssetReferenceBatchRewritePlan(
     request: AssetReferenceBatchRewriteRequest,
     dependencies: AssetReferenceRewriteServiceDependencies = defaultAssetReferenceRewriteDependencies,
@@ -320,19 +333,6 @@ function joinAssetUrl(baseAssetUrl: string, relativeAssetPath: string): string {
 
     const joined = baseSegments.join('/').replaceAll(/\/+/gu, '/');
     return joined.startsWith('/') ? joined : `/${joined}`;
-}
-
-function normalizeAssetReferenceForFile(
-    value: string,
-    request: NormalizeAssetReferenceForFileRequest,
-): string | undefined {
-    const { base } = splitCueSuffix(value);
-    const fileAssetUrl = toProjectAssetUrl(request.filePath, request.projectPath);
-    if (fileAssetUrl && isPlainRelativeAssetReference(base)) {
-        return normalizeAssetReference(joinAssetUrl(fileAssetUrl, base));
-    }
-
-    return normalizeAssetReference(base);
 }
 
 function normalizePath(path: string): string {

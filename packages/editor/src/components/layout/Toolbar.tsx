@@ -1,10 +1,11 @@
 import { Focus, FolderOpen, Languages, MonitorDot, Pause, Play, Save, SkipForward, Square, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react';
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
 import { usePlaytestRunning } from '../../hooks/usePlaytestRunning';
 import { fsPickProjectManifest } from '../../services/fs';
 import { SOURCE_PREVIEW_LOCALE } from '../../services/localizationPreview';
 import { openProjectEntry } from '../../services/openProjectEntry';
+import { canContinuePreview, getPreviewSourceGate, subscribePreviewSourceGate } from '../../services/previewSourceGate';
 import { isTauriRuntime } from '../../services/runtime/runtimeEnvironment';
 import { executeOpenProjectInCurrentWindow } from '../../store/actions/projectOpenActions';
 import { useProjectStore } from '../../store/storeBootstrap';
@@ -17,6 +18,7 @@ import { ThemeMenu } from './menus/ThemeMenu';
 
 export function Toolbar() {
     const isPlaytestRunning = usePlaytestRunning();
+    const sourceGate = useSyncExternalStore(subscribePreviewSourceGate, getPreviewSourceGate);
     const { activeFile, locales, manifest, saveActiveFileFromCurrentScript } = useProjectStore();
     const isMuted = useSettingsStore((state) => state.isMuted);
     const setIsMuted = useSettingsStore((state) => state.setIsMuted);
@@ -73,18 +75,20 @@ export function Toolbar() {
     const pad = `${6 * uiScale}px`;
     const iconSize = 16 * uiScale;
     const isRunning = playTrigger > stopTrigger || isPlaytestRunning;
+    const canContinue = canContinuePreview(sourceGate, isRunning, isPlaybackPaused);
+    const canStep = canContinuePreview(sourceGate, isRunning, isPlaybackPaused, false);
     const pauseReference = useRef<HTMLButtonElement>(null);
     const resumeReference = useRef<HTMLButtonElement>(null);
     const playReference = useRef<HTMLButtonElement>(null);
     const focusAfterPlaybackChange = useRef<'pause' | 'resume' | undefined>(undefined);
     useLayoutEffect(() => {
         const request = focusAfterPlaybackChange.current;
-        if (!request || (isRunning && (request === 'resume') !== isPlaybackPaused)) return;
+        if (!request || sourceGate.transferring || (isRunning && !sourceGate.blocked && (request === 'resume') !== isPlaybackPaused)) return;
         focusAfterPlaybackChange.current = undefined;
         const previous = request === 'pause' ? resumeReference.current : pauseReference.current;
-        const next = isRunning ? (request === 'pause' ? pauseReference.current : resumeReference.current) : playReference.current;
+        const next = isRunning && !sourceGate.blocked ? (request === 'pause' ? pauseReference.current : resumeReference.current) : playReference.current;
         if (document.activeElement === previous || document.activeElement === document.body) next?.focus();
-    }, [isPlaybackPaused, isRunning]);
+    }, [isPlaybackPaused, isRunning, sourceGate.blocked, sourceGate.transferring]);
     const toggleMute = () => setIsMuted(!isMuted);
     const focusPreview = () => {
         globalThis.dispatchEvent(new CustomEvent('zerith:dock-select', { detail: 'preview' }));
@@ -170,7 +174,7 @@ export function Toolbar() {
                 <button
                     aria-label="Pause Preview"
                     className="toolbar-btn"
-                    disabled={!isRunning || isPlaybackPaused}
+                    disabled={!isRunning || isPlaybackPaused || sourceGate.blocked}
                     onClick={(event) => {
                         if (event.currentTarget.matches(':focus-visible')) focusAfterPlaybackChange.current = 'resume';
                         triggerPause();
@@ -184,7 +188,7 @@ export function Toolbar() {
                 <button
                     aria-label="Resume Preview"
                     className="toolbar-btn"
-                    disabled={!isRunning || !isPlaybackPaused}
+                    disabled={!canContinue}
                     onClick={(event) => {
                         if (event.currentTarget.matches(':focus-visible')) focusAfterPlaybackChange.current = 'pause';
                         triggerResume();
@@ -198,7 +202,7 @@ export function Toolbar() {
                 <button
                     aria-label="Step Over"
                     className="toolbar-btn"
-                    disabled={!isRunning || !isPlaybackPaused}
+                    disabled={!canStep}
                     onClick={triggerStep}
                     style={{ padding: pad }}
                     title="Step Over"
@@ -208,7 +212,7 @@ export function Toolbar() {
                 <button aria-label="Stop Preview" className="toolbar-btn danger" onClick={triggerStop} style={{ padding: pad }} title="Stop Preview">
                     <Square fill="currentColor" size={iconSize} />
                 </button>
-                <button aria-label="Play Preview" className="toolbar-btn primary" onClick={triggerPlay} ref={playReference} style={{ padding: pad }} title="Play Preview">
+                <button aria-label="Play Preview" className="toolbar-btn primary" disabled={sourceGate.transferring || (sourceGate.waitingForRuntime && !sourceGate.pending && sourceGate.errors.length === 0)} onClick={triggerPlay} ref={playReference} style={{ padding: pad }} title="Play Preview">
                     <Play fill="currentColor" size={iconSize} />
                 </button>
                 <button aria-controls={GAME_PREVIEW_STAGE_ID} aria-label="Focus Preview" className="toolbar-btn" onClick={focusPreview} style={{ padding: pad }} title="Focus Preview">

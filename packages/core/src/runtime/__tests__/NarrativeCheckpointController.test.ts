@@ -38,6 +38,7 @@ import { CheckpointPanel } from '../../ui/CheckpointPanel';
 import { DefaultTheme } from '../../utils/Theme';
 import { registerBuiltinCheckpointHandlers } from '../builtinCheckpointSupport';
 import { registerEngineDisposal } from '../engineDisposal';
+import { readOwnedScene } from '../ownedSceneLayout';
 
 const closers: (() => void)[] = [];
 const line = (text: string): BaseCommand => ({ instant: true, lineId: text, speaker: '', text, type: 'dialogue' });
@@ -143,6 +144,14 @@ describe('full narrative interaction checkpoints', () => {
         await h.engine.applySaveState(saved); await flush();
         expect(h.checkpoints.list()).toHaveLength(4);
         expect(h.flow.currentPresentationContext?.provenance.iterations.at(-1)).toMatchObject({ index: 1, value: 2 });
+        expect(h.flow.isRestoringPresentation).toBe(true);
+        const release = h.flow.acquireSuspension();
+        try { h.saves.save(2); } finally { release(); }
+        const resaved = (await h.saves.load(2))!;
+        expect(resaved.rollback?.frames.slice(0, -1)).toEqual(saved.rollback!.frames.slice(0, -1));
+        expect(resaved.rollback?.frames.at(-1)?.payload).toEqual(saved.rollback!.frames.at(-1)?.payload);
+        await h.engine.applySaveState(resaved); await flush();
+        expect(h.checkpoints.list()).toHaveLength(4);
         h.events.emit('input:choose', 1); await flush(); await h.flow.playNext(); await flush();
         expect(h.state.get('route')).toBe('right');
         expect(h.history.getAll().map(entry => entry.text)).toEqual(['Opening', 'Left', 'Right', 'Tail']);
@@ -157,6 +166,8 @@ describe('full narrative interaction checkpoints', () => {
         await h.engine.applySaveState(saved); await flush();
         expect(h.checkpoints.list().map(entry => entry.metadata.text)).toEqual(['First', 'Second']);
         expect(h.state.system.dialogue?.text).toBe('Second');
+        const { layout } = readOwnedScene(h.scenes.captureOwnedScene());
+        expect(h.scenes.getCommandProvenance(0)).toBe(layout.entries[0].provenance);
         await h.flow.playNext(); await flush();
         expect(h.checkpoints.list().map(entry => entry.metadata.text)).toEqual(['First', 'Second', 'Third']);
         await h.engine.restoreCheckpoint(h.checkpoints.backTarget()!); await flush();
@@ -165,6 +176,25 @@ describe('full narrative interaction checkpoints', () => {
         await h.engine.restoreCheckpoint(h.checkpoints.backTarget()!); await flush();
         expect(h.state.system.dialogue?.text).toBe('First'); expect(h.state.get('route')).toBe('opening'); expect(h.items.get('letter')?.opened).toBe(false);
         expect(h.readProgress.hasReadAuthored({ lineId: 'Third', unit: { kind: 'scene', name: 'intro' } })).toBe(true);
+    });
+
+    it.each(['current', 'missing history', 'new navigation'])('re-saves an injected choice with %s', async kind => {
+        vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });
+        const h = await fixture(); h.engine.start(); await flush();
+        h.flow.injectCommands([{ options: [{ commands: [line('Left')], label: 'Left' }, { commands: [line('Right')], label: 'Right' }], type: 'choice' }]);
+        const choosing = h.flow.playNext(); await flush();
+        expect(h.flow.currentPresentationContext?.provenance.origin.kind).toBe('unknown');
+        h.saves.save(1);
+        const saved = (await h.saves.load(1))!;
+        expect(saved.rollback?.frames.map(frame => frame.metadata.text)).toEqual(['First', 'Choice']);
+        if (kind === 'missing history') delete saved.rollback;
+        await h.engine.applySaveState(saved); await choosing; await flush();
+        expect(h.flow.currentPresentationContext?.provenance.origin.kind).toBe('unknown');
+        expect(h.flow.isRestoringPresentation).toBe(true);
+        if (kind === 'new navigation') await h.scenes.jumpToScene('intro', h.scenes.currentIndex);
+        h.saves.save(2);
+        const resaved = (await h.saves.load(2))!;
+        expect(resaved.rollback?.frames.map(frame => frame.metadata.text)).toEqual(kind === 'current' ? ['First', 'Choice'] : undefined);
     });
 
     it.each(['cycle', 'accessor', 'oversize', 'stale source', 'inventory', 'audio', 'reference', 'tail removed', 'primary changed', 'tail changed', 'tail cursor'])('discards %s optional history while restoring the valid primary', async kind => {
@@ -211,6 +241,7 @@ describe('full narrative interaction checkpoints', () => {
         const warn = vi.spyOn(h.engine.logger, 'warn').mockImplementation(() => {});
         const nativeParse = JSON.parse;
         const decoder = corruption === 'decoder accessor' ? vi.spyOn(JSON, 'parse').mockImplementation((text, reviver) => text === slot ? raw : nativeParse(text, reviver) as unknown) : undefined;
+        expect(h.saves.getMeta(1)?.previewText).toBe('First');
         const saved = await h.saves.load(1).finally(() => decoder?.mockRestore());
         expect(saved).toBeDefined(); expect(saved?.rollback).toBeUndefined(); expect(warn).not.toHaveBeenCalled(); expect(getter).not.toHaveBeenCalled();
         await h.engine.applySaveState(saved!); await flush();
@@ -305,6 +336,11 @@ describe('full narrative interaction checkpoints', () => {
         expect(h.state.get('route')).toBe('left'); expect(h.checkpoints.list()).toHaveLength(3);
         await h.engine.restoreCheckpoint(choice); await flush();
         expect(h.state.get('route')).toBeUndefined(); expect(h.checkpoints.list()).toHaveLength(2);
+        h.state.set('afterBack', true);
+        h.saves.save(1);
+        const resaved = (await h.saves.load(1))!;
+        expect(resaved.rollback?.frames.map(frame => frame.metadata.text)).toEqual(['Opening', 'Choice']);
+        expect(resaved.rollback?.frames.map(frame => frame.payload.state)).toEqual([{}, { afterBack: true }]);
         h.events.emit('input:choose', 1); await flush();
         expect(h.state.get('route')).toBe('right'); expect(h.history.getAll().map(entry => entry.text)).toEqual(['Opening', 'Right']);
         expect(h.checkpoints.list()).toHaveLength(3);

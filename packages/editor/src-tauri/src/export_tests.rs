@@ -50,8 +50,29 @@ fn artifact(path: &str, bytes: &[u8]) -> ExportArtifactFile {
     ExportArtifactFile {
         path: path.to_owned(),
         bytes: Some(bytes.to_vec()),
+        sha256: None,
         source_path: None,
     }
+}
+
+#[test]
+fn refuses_pending_asset_moves_and_private_transaction_artifacts() {
+    let fixture = Fixture::new();
+    let control = fixture.game.join(".zerith-asset-refactor");
+    let active = control.join("active");
+    fs::create_dir_all(&active).unwrap();
+    assert!(write_export(fixture.request())
+        .err()
+        .unwrap()
+        .contains("pending asset move"));
+    assert!(!fixture.root.join("exports").exists());
+    fs::remove_dir(&active).unwrap();
+    let mut request = fixture.request();
+    request
+        .files
+        .push(artifact(".zerith-asset-refactor/staging/asset", b"private"));
+    assert!(write_export(request).is_err());
+    assert!(!fixture.root.join("exports").exists());
 }
 
 #[test]
@@ -184,6 +205,7 @@ fn streams_project_file_bytes_identically_to_directory_zip_and_cache_hash() {
     request.files.push(ExportArtifactFile {
         path: "large source ü.bin".to_owned(),
         bytes: None,
+        sha256: Some(hex::encode(Sha256::digest(&bytes))),
         source_path: Some(source.to_string_lossy().into_owned()),
     });
     let hashes = sources::hash_sources(
@@ -217,6 +239,26 @@ fn streams_project_file_bytes_identically_to_directory_zip_and_cache_hash() {
 }
 
 #[test]
+fn refuses_to_write_receipt_when_project_bytes_changed() {
+    let fixture = Fixture::new();
+    let source = fixture.game.join("source.zerith");
+    fs::write(&source, b"new").unwrap();
+    let mut request = fixture.request();
+    request.files.push(ExportArtifactFile {
+        path: "source.zerith".to_owned(),
+        bytes: None,
+        sha256: Some(hex::encode(Sha256::digest(b"old"))),
+        source_path: Some(source.to_string_lossy().into_owned()),
+    });
+    request.files.push(artifact("export-receipt.json", b"{}"));
+    let output = fixture.root.join(request.out_dir.as_deref().unwrap());
+    assert!(write_export(request)
+        .unwrap_err()
+        .contains("source changed"));
+    assert!(!output.join("export-receipt.json").exists());
+}
+
+#[test]
 fn rejects_external_mismatched_and_private_source_references_before_writing() {
     let fixture = Fixture::new();
     let outside = fixture.root.join("outside.bin");
@@ -230,6 +272,7 @@ fn rejects_external_mismatched_and_private_source_references_before_writing() {
         request.files.push(ExportArtifactFile {
             path: "public.bin".to_owned(),
             bytes: None,
+            sha256: None,
             source_path: Some(source),
         });
         assert!(write_export(request).is_err());
@@ -241,6 +284,7 @@ fn rejects_external_mismatched_and_private_source_references_before_writing() {
     request.files.push(ExportArtifactFile {
         path: ".dev_docs/private.bin".to_owned(),
         bytes: None,
+        sha256: None,
         source_path: Some(private.to_string_lossy().into_owned()),
     });
     assert!(write_export(request)
@@ -268,6 +312,7 @@ fn rejects_symlink_files_and_directories_during_copy_and_hashing() {
         request.files.push(ExportArtifactFile {
             path: path.to_owned(),
             bytes: None,
+            sha256: None,
             source_path: Some(fixture.game.join(path).to_string_lossy().into_owned()),
         });
         assert!(write_export(request).unwrap_err().contains("symbolic link"));

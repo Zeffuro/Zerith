@@ -9,7 +9,7 @@ export function createProjectSessionSlice(
 ): ProjectSessionSlice {
     return {
         activeFile: undefined,
-        bumpTreeRevision: () => set((s) => ({ treeRevision: s.treeRevision + 1 })),
+        bumpTreeRevision: () => set((s) => ({ previewRevision: s.previewRevision + 1, treeRevision: s.treeRevision + 1 })),
         clearActiveFile: () => {
             set({
                 activeFile: undefined,
@@ -55,6 +55,7 @@ export function createProjectSessionSlice(
                 if (!filePath || state.dirtyFiles.has(filePath)) return {};
                 return { dirtyFiles: new Set([...state.dirtyFiles, filePath]) };
             }),
+        previewRevision: 0,
         projectGeneration: 0,
         projectPath: undefined,
 
@@ -94,6 +95,7 @@ export function createProjectSessionSlice(
                 macroEntries: [],
                 macros: {},
                 manifest: undefined,
+                previewRevision: 0,
                 projectGeneration: get().projectGeneration + 1,
                 projectPath: path,
                 sceneDocuments: {},
@@ -105,9 +107,10 @@ export function createProjectSessionSlice(
             });
         },
 
-        setProjectFiles: (files: FsDirectoryEntry[]) =>
+        setProjectFiles: (files: FsDirectoryEntry[], preservePreview = false) =>
             set((state) => ({
                 files,
+                previewRevision: state.previewRevision + (preservePreview ? 0 : 1),
                 treeRevision: state.treeRevision + 1,
             })),
 

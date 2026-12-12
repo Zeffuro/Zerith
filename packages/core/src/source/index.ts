@@ -1,5 +1,6 @@
 export type { SourceAssignmentEdit } from './assignmentEdits';
 export type * from './editTypes';
+export { indexJsonValues } from './jsonSyntax';
 export type { SourceChoiceOption, SourceOptionEdit } from './optionEdits';
 export { patchSceneSourceFields } from './patch';
 export { parseSceneSource } from './sceneSource';

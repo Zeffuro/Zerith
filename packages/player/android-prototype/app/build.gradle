@@ -1,5 +1,5 @@
 plugins {
-    id 'com.android.application' version '8.9.3'
+    id 'com.android.application' version '9.5.3'
 }
 
 def gameAssets = rootProject.file(providers.gradleProperty('gameAssetsDir')
@@ -16,22 +16,26 @@ if (prototypeMinSdk < 23 || prototypeMinSdk > 35) {
 }
 
 android {
-    namespace 'io.github.zeffuro.lasttable.prototype'
-    compileSdk 35
+    namespace = 'io.github.zeffuro.lasttable.prototype'
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
-        applicationId 'io.github.zeffuro.lasttable.prototype'
-        minSdk prototypeMinSdk
-        targetSdk 35
-        versionCode prototypeVersionCode
-        versionName '0.2.0'
+        applicationId = 'io.github.zeffuro.lasttable.prototype'
+        minSdk = prototypeMinSdk
+        targetSdk = 35
+        versionCode = prototypeVersionCode
+        versionName = '0.2.0'
     }
 
     buildTypes {
         release {
-            debuggable false
+            debuggable = false
             if (localAcceptanceSigning) {
-                signingConfig signingConfigs.debug
+                signingConfig = signingConfigs.debug
             }
         }
     }
@@ -39,13 +43,14 @@ android {
     sourceSets.main.assets.setSrcDirs([gameAssets])
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 }
 
 dependencies {
-    implementation 'androidx.webkit:webkit:1.12.1'
+    def webkitVersion = prototypeMinSdk == 23 ? '1.15.0' : '1.18.0'
+    implementation "androidx.webkit:webkit:${webkitVersion}"
 }
 
 def verifyGameAssets = tasks.register('verifyGameAssets') {

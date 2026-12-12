@@ -15,6 +15,7 @@ import {
     collectTextLocalizationReferences,
     validateLocalizationCoverage,
 } from '@zeffuro/zerith-core/utils/Localization';
+import { collectDuplicateLineIds, toInspectableScript } from '@zeffuro/zerith-core/utils/ReleaseReadiness';
 import { analyzeStoryGraph } from '@zeffuro/zerith-core/utils/StoryGraph';
 
 import type { ProjectValidationReachability } from './projectValidationReachability';
@@ -148,31 +149,6 @@ export async function createProjectValidationReport(
         scenes,
         ...(voiceMatching && { voiceMatching: schemaRevision === SchemaRegistry.revision ? voiceMatching : { reason: schemaChange, status: 'unavailable' } }),
     };
-}
-
-function collectDuplicateLineIds(entries: DialogueBacklogEntry[]): ProjectValidationBacklogReport['duplicateLineIds'] {
-    const groups = new Map<string, DialogueBacklogEntry[]>();
-
-    for (const entry of entries) {
-        const lineId = entry.lineId?.trim();
-        if (!lineId) continue;
-        const key = `${entry.namespace ?? ''}:${lineId}`;
-        const group = groups.get(key) ?? [];
-        group.push(entry);
-        groups.set(key, group);
-    }
-
-    return [...groups.values()]
-        .filter((group) => group.length > 1)
-        .map((entries) => ({
-            entries,
-            lineId: entries[0]?.lineId ?? '',
-            namespace: entries[0]?.namespace,
-        }))
-        .toSorted((left, right) => (
-            (left.namespace ?? '').localeCompare(right.namespace ?? '')
-            || left.lineId.localeCompare(right.lineId)
-        ));
 }
 
 function collectLocalizationReferences(scenes: ProjectValidationScene[]): ProjectValidationLocalizationReference[] {
@@ -358,27 +334,4 @@ function resolveProjectFilePath(projectPath: string, assetPath: string): string 
 
 function toDefaultSceneNamespace(sceneName: string): string {
     return `scene.${sceneName}`;
-}
-
-
-function toInspectableScript(commands: readonly unknown[], depth = 0): Script {
-    if (depth > 64) return [];
-    return commands.map(command => {
-        if (!command || typeof command !== 'object' || Array.isArray(command)) return { type: '' };
-        const fields = command as Record<string, unknown>;
-        const inspectable: Script[number] = { ...fields, type: typeof fields.type === 'string' ? fields.type : '' };
-        for (const key of ['body', 'commands', 'onFalse', 'onTrue']) {
-            const children = inspectable[key];
-            inspectable[key] = Array.isArray(children) ? toInspectableScript(children, depth + 1) : undefined;
-        }
-        if (typeof inspectable.lineId !== 'string') delete inspectable.lineId;
-        if (Array.isArray(inspectable.options)) {
-            inspectable.options = inspectable.options.map((option: unknown) => {
-                if (!option || typeof option !== 'object' || Array.isArray(option)) return {};
-                const fields = option as Record<string, unknown>;
-                return { ...fields, commands: Array.isArray(fields.commands) ? toInspectableScript(fields.commands, depth + 1) : undefined };
-            });
-        }
-        return inspectable;
-    });
 }

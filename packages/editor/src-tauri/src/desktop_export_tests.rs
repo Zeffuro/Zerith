@@ -45,7 +45,8 @@ fn fixture_request(directory: &Path, name: &str, extra: Value) -> (ExportGameReq
         {"path":"index.html", "bytes": b"<html>player</html>"},
         {"path":"game.json", "bytes": b"{\"title\":\"Fixture\"}"},
         {"path":"zerith.content.json", "bytes": b"{}"},
-        {"path":"assets/game.js", "bytes": b"compiled player code"}
+        {"path":"assets/game.js", "bytes": b"compiled player code"},
+        {"path":"export-receipt.json", "bytes": b"{\"formatVersion\":1}"}
     ]);
     if !extra.is_null() {
         files.as_array_mut().unwrap().push(extra);
@@ -126,15 +127,17 @@ fn packages_copy_unchanged_binary_and_archive_current_artifacts() {
     let runtime = fixture_runtime(fixture.path(), json!({}));
     let (request, output) = fixture_request(fixture.path(), "output", Value::Null);
     let response = package_game(request, &runtime).unwrap();
+    assert!(response.stdout.contains(DESKTOP_RECEIPT_FILE));
+    let executable = Path::new(&response.executable_path);
     assert_eq!(
-        fs::read(response.executable_path).unwrap(),
+        fs::read(executable).unwrap(),
         b"fixture compiled player bytes"
     );
     assert!(!output.join("package-source").exists());
     assert!(!output.join("desktop-build.log").exists());
     let mut archive =
         zip::ZipArchive::new(fs::File::open(output.join("game.zpack")).unwrap()).unwrap();
-    assert_eq!(archive.len(), 5);
+    assert_eq!(archive.len(), 6);
     let mut javascript = String::new();
     archive
         .by_name("assets/game.js")
@@ -142,6 +145,13 @@ fn packages_copy_unchanged_binary_and_archive_current_artifacts() {
         .read_to_string(&mut javascript)
         .unwrap();
     assert_eq!(javascript, "compiled player code");
+    let mut inner_receipt = String::new();
+    archive
+        .by_name("export-receipt.json")
+        .unwrap()
+        .read_to_string(&mut inner_receipt)
+        .unwrap();
+    assert_eq!(inner_receipt, "{\"formatVersion\":1}");
     let metadata: Value = serde_json::from_reader(archive.by_name(METADATA_NAME).unwrap()).unwrap();
     assert_eq!(metadata["title"], "Fixture");
     assert_eq!(metadata["width"], 800);
@@ -151,6 +161,23 @@ fn packages_copy_unchanged_binary_and_archive_current_artifacts() {
     assert_eq!(
         fs::read(output.join("game.zpack")).unwrap(),
         fs::read(second.join("game.zpack")).unwrap()
+    );
+    let receipt = fs::read(output.join(DESKTOP_RECEIPT_FILE)).unwrap();
+    assert_eq!(
+        receipt,
+        fs::read(second.join(DESKTOP_RECEIPT_FILE)).unwrap()
+    );
+    let entries = [executable.to_path_buf(), output.join(ARCHIVE_NAME)].map(|path| {
+        let bytes = fs::read(&path).unwrap();
+        json!({
+            "path": path.file_name().unwrap().to_str().unwrap(),
+            "size": bytes.len(),
+            "sha256": hex::encode(Sha256::digest(&bytes)),
+        })
+    });
+    assert_eq!(
+        serde_json::from_slice::<Value>(&receipt).unwrap(),
+        json!({ "formatVersion": 1, "artifacts": entries })
     );
 }
 
@@ -170,6 +197,26 @@ fn reserved_metadata_and_duplicate_payloads_are_rejected_without_overwrite() {
         assert!(!output.join("game.zpack").exists());
         assert!(!output.join("game-player.exe").exists());
         assert!(!output.join("game-player").exists());
+        assert!(!output.join(DESKTOP_RECEIPT_FILE).exists());
+    }
+}
+
+#[test]
+fn executable_and_receipt_collisions_fail_without_overwriting_or_certifying_partial_output() {
+    let fixture = fixture_directory();
+    let runtime = validate_runtime(&fixture_runtime(fixture.path(), json!({}))).unwrap();
+    let metadata = desktop_metadata(&json!({}), &json!({})).unwrap();
+    for name in [runtime.executable.as_str(), DESKTOP_RECEIPT_FILE] {
+        let (mut request, output) = fixture_request(fixture.path(), name, Value::Null);
+        request.out_dir = Some(output.join("web").to_string_lossy().into_owned());
+        write_export(request).unwrap();
+        let existing = output.join(name);
+        fs::write(&existing, "preserve").unwrap();
+        assert!(write_desktop_package(&output, &runtime, &metadata).is_err());
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "preserve");
+        if name == runtime.executable {
+            assert!(!output.join(DESKTOP_RECEIPT_FILE).exists());
+        }
     }
 }
 
@@ -180,6 +227,7 @@ fn existing_desktop_output_and_project_overlap_preserve_files() {
     let (request, output) = fixture_request(fixture.path(), "output", Value::Null);
     fs::create_dir(&output).unwrap();
     fs::write(output.join("save.json"), "preserve saved progress").unwrap();
+    fs::write(output.join(DESKTOP_RECEIPT_FILE), "preserve receipt").unwrap();
     assert!(package_game(request, &runtime)
         .err()
         .unwrap()
@@ -187,6 +235,10 @@ fn existing_desktop_output_and_project_overlap_preserve_files() {
     assert_eq!(
         fs::read_to_string(output.join("save.json")).unwrap(),
         "preserve saved progress"
+    );
+    assert_eq!(
+        fs::read_to_string(output.join(DESKTOP_RECEIPT_FILE)).unwrap(),
+        "preserve receipt"
     );
     let (mut request, _) = fixture_request(fixture.path(), "unused", Value::Null);
     let overlap = fixture.path().join("game/desktop");

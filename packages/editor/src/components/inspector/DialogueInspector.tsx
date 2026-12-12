@@ -86,22 +86,6 @@ export function DialogueInspector({ index, node }: { index?: null | number; node
         }, 0);
     };
 
-    const renderPreview = (text: string) => {
-        if (!text) return;
-        const html = text
-            .replaceAll('<', '&lt;')
-            .replaceAll('>', '&gt;')
-            .replaceAll(/\{wait:(\d+)}/gi, '<span style="color: #fbbf24; font-size: 10px; border: 1px solid #fbbf24; padding: 0 2px; border-radius: 3px;">WAIT $1</span>')
-            .replaceAll(/\{speed:(\d+)}/gi, '<span style="color: #34d399; font-size: 10px; border: 1px solid #34d399; padding: 0 2px; border-radius: 3px;">SPEED $1</span>')
-            .replaceAll(/\{color=['"]?([^'"}]+)['"]?}(.*?)\{\/color}/gi, '<span style="color: $1">$2</span>')
-            .replaceAll(/\{u color=['"]?([^'"}]+)['"]?}(.*?)\{\/u}/gi, '<span style="text-decoration: underline; text-decoration-color: $1; color: $1">$2</span>')
-            .replaceAll(/\{u}(.*?)\{\/u}/gi, '<span style="text-decoration: underline;">$1</span>')
-            .replaceAll(/&lt;b&gt;(.*?)&lt;\/b&gt;/gi, '<b>$1</b>')
-            .replaceAll(/&lt;i&gt;(.*?)&lt;\/i&gt;/gi, '<i>$1</i>');
-
-        return <div dangerouslySetInnerHTML={{ __html: html }} />;
-    };
-
     const buttonStyle = { alignItems: 'center', background: t.bg.panel, border: `1px solid ${t.border.subtle}`, borderRadius: '3px', color: t.text.normal, cursor: 'pointer', display: 'flex', minHeight: `${minimumInteractiveTargetSize(uiScale)}px`, minWidth: `${minimumInteractiveTargetSize(uiScale)}px`, padding: `${4 * uiScale}px` };
     const compactButtonStyle = {
         alignItems: 'center',
@@ -402,4 +386,20 @@ function getLineIdStatusColor(status: ReturnType<typeof summarizeDialogueLineId>
 
 function normalizePath(path: string): string {
     return path.replaceAll('\\', '/').replace(/\/+$/u, '').toLowerCase();
+}
+
+function renderPreview(text: string) {
+    if (!text) return;
+    const html = text
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll(/\{wait:(\d+)}/gi, '<span style="color: #fbbf24; font-size: 10px; border: 1px solid #fbbf24; padding: 0 2px; border-radius: 3px;">WAIT $1</span>')
+        .replaceAll(/\{speed:(\d+)}/gi, '<span style="color: #34d399; font-size: 10px; border: 1px solid #34d399; padding: 0 2px; border-radius: 3px;">SPEED $1</span>')
+        .replaceAll(/\{color=['"]?([^'"}]+)['"]?}(.*?)\{\/color}/gi, '<span style="color: $1">$2</span>')
+        .replaceAll(/\{u color=['"]?([^'"}]+)['"]?}(.*?)\{\/u}/gi, '<span style="text-decoration: underline; text-decoration-color: $1; color: $1">$2</span>')
+        .replaceAll(/\{u}(.*?)\{\/u}/gi, '<span style="text-decoration: underline;">$1</span>')
+        .replaceAll(/&lt;b&gt;(.*?)&lt;\/b&gt;/gi, '<b>$1</b>')
+        .replaceAll(/&lt;i&gt;(.*?)&lt;\/i&gt;/gi, '<i>$1</i>');
+
+    return <div dangerouslySetInnerHTML={{ __html: html }} />;
 }

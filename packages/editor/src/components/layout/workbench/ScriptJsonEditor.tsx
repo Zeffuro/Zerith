@@ -15,12 +15,13 @@ import { useScriptStore } from '../../../store/storeBootstrap';
 import { useSettingsStore } from '../../../store/useSettingsStore';
 import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 import { editorTheme as t } from '../../../theme/editorTheme';
+import { zerithMonacoTheme } from '../../../theme/monacoTheme';
 import { isRecord } from '../../../utils/typeGuards';
 import { codeEditorTabHint } from './codeEditorTabHint';
 import { useJsonEditorDraftSession } from './jsonEditorDraftSessions';
 import { createJsonSelectionSignature, findJsonSelectionRange } from './jsonSelectionModel';
 import { createScriptJsonEditorAccessibilityOptions } from './scriptJsonEditorAccessibilityModel';
-import { configureZerithJsonDiagnostics, createMonacoTheme, type MonacoThemeApi } from './ScriptJsonEditorMonaco';
+import { configureZerithJsonDiagnostics, type MonacoJsonApi } from './ScriptJsonEditorMonaco';
 import { useLocalizationJsonDraft } from './useLocalizationJsonDraft';
 
 type ApplyResult = {
@@ -60,10 +61,6 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
     const setLastMacrosView = useWorkbenchStore((s) => s.setLastMacrosView);
     const updateTabContent = useWorkbenchStore((s) => s.updateTabContent);
 
-    const monacoReference = useRef<MonacoThemeApi | null>(null);
-
-    const themeKey = useSettingsStore((s) => s.themeKey);
-    const customThemes = useSettingsStore((s) => s.customThemes);
     const codeEditorLargeText = useSettingsStore((s) => s.codeEditorLargeText);
     const codeEditorPlainTextComfort = useSettingsStore((s) => s.codeEditorPlainTextComfort);
     const codeEditorScreenReaderMode = useSettingsStore((s) => s.codeEditorScreenReaderMode);
@@ -140,24 +137,6 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
     const setError = useCallback((nextError: string | undefined) => {
         setErrorBySession((previous) => ({ ...previous, [sessionKey]: nextError }));
     }, [sessionKey]);
-
-    const applyMonacoTheme = useCallback(() => {
-        if (!monacoReference.current?.editor) return;
-        setTimeout(() => {
-            const monacoApi = monacoReference.current;
-            if (!monacoApi) return;
-            try {
-                monacoApi.editor.defineTheme('zerith-dynamic', createMonacoTheme());
-                monacoApi.editor.setTheme('zerith-dynamic');
-            } catch (error_) {
-                console.error('Failed to set monaco theme', error_);
-            }
-        }, 10);
-    }, []);
-
-    useEffect(() => {
-        applyMonacoTheme();
-    },[themeKey, customThemes, applyMonacoTheme]);
 
     const visualSyncPayload = useMemo(() => {
         if (mode === 'script') {
@@ -350,12 +329,10 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
         uiScale,
     }), [codeEditorLargeText, codeEditorPlainTextComfort, codeEditorScreenReaderMode, uiScale]);
 
-    const onMount = ((editor: Monaco.editor.IStandaloneCodeEditor, monaco: MonacoThemeApi) => {
+    const onMount = ((editor: Monaco.editor.IStandaloneCodeEditor, monaco: MonacoJsonApi) => {
         editorReference.current = editor;
-        monacoReference.current = monaco;
 
         configureZerithJsonDiagnostics(monaco);
-        applyMonacoTheme();
 
         editor.addAction({
             id: 'zerith-save-current-editor',
@@ -405,6 +382,7 @@ export function ScriptJsonEditor({ uiScale }: { uiScale: number }) {
                         tabSize: 2,
                     }}
                     path={monacoModelPath}
+                    theme={zerithMonacoTheme}
                     value={value}
                 />
             </div>

@@ -1,6 +1,8 @@
 # The Last Table Android prototype
 
-Build with JDK 17, Gradle 8.11.1, and Android SDK Platform 35. From this directory, point `gameAssetsDir` at the extracted relative-path HTML5 export described in the [sample README](../../../games/the-last-table/README.md). The default path is the repository's `dist/the-last-table`.
+Build with JDK 17, Gradle 9.9.4, Android SDK Platform 37.2 and Build Tools 36.0.0. From this directory, point `gameAssetsDir` at the extracted relative-path HTML5 export described in the [sample README](../../../games/the-last-table/README.md). The default path is the repository's `dist/the-last-table`.
+
+The default APK supports Android 6.0 (API 23) and uses AndroidX WebKit 1.15.0. Builds with `-PprototypeMinSdk=24` or higher use WebKit 1.18.0, which requires Android 7.0 or later.
 
 ```sh
 gradle :app:assembleDebug -PgameAssetsDir=/absolute/path/to/the-last-table

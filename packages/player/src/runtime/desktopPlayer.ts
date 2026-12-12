@@ -1,5 +1,7 @@
 import type { EngineConfig } from '@zeffuro/zerith-core';
 
+import { createDesktopSaveStorage } from '@zeffuro/zerith-core/utils/DesktopSaveStorage';
+
 export interface DesktopPlayerBridge {
     getState(): Promise<DesktopWindowState>;
     metadata: DesktopPlayerMetadata;
@@ -26,14 +28,9 @@ type DesktopWindow = {
 };
 
 export function desktopEngineConfig(metadata: DesktopPlayerMetadata, storage: Storage): EngineConfig {
-    const prefix = `zerith:${metadata.gameId}:`;
     return {
         display: { scaleMode: 'fit' },
-        storage: {
-            getItem: key => storage.getItem(`${prefix}${key}`) ?? undefined,
-            removeItem: key => storage.removeItem(`${prefix}${key}`),
-            setItem: (key, value) => storage.setItem(`${prefix}${key}`, value),
-        },
+        storage: createDesktopSaveStorage(storage, `zerith:${metadata.gameId}:`),
     };
 }
 

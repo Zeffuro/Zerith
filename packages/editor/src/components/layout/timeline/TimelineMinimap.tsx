@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 
 import { editorTheme as t } from '../../../theme/editorTheme';
 import { clamp } from '../../../utils/math';
@@ -39,17 +39,6 @@ export function TimelineMinimap({
     const viewportTopRatio = viewportTravelRatio * safeViewportStartRatio;
     const compactLegend = widthUnits < 112;
     const widthPx = widthUnits * uiScale;
-
-    const markers = useMemo(() => {
-        const total = Math.max(1, rows.length);
-        const rowHeightPercent = Math.max(100 / total, 0.45);
-
-        return rows.map((row) => ({
-            ...row,
-            heightPercent: rowHeightPercent,
-            topPercent: (row.index / total) * 100,
-        }));
-    }, [rows]);
 
     const seekFromClientY = (clientY: number, forceCenter = false) => {
         const bounds = trackReference.current?.getBoundingClientRect();
@@ -148,40 +137,7 @@ export function TimelineMinimap({
                     </div>
                 ) : undefined}
 
-                {markers.map((marker) => (
-                    <div
-                        key={marker.pathKey}
-                        style={{
-                            background: marker.isActiveExecution ? t.accent.green : marker.color,
-                            borderLeft: marker.isActiveExecution ? `2px solid ${t.text.primary}` : undefined,
-                            boxShadow: marker.hasBreakpoint ? `inset -${2 * uiScale}px 0 0 ${t.accent.red}` : undefined,
-                            height: `${marker.heightPercent}%`,
-                            left: 0,
-                            minHeight: `${1 * uiScale}px`,
-                            opacity: marker.isActiveExecution ? 1 : 0.9,
-                            position: 'absolute',
-                            top: `${marker.topPercent}%`,
-                            width: '100%',
-                        }}
-                        title={`Type: ${marker.typeLabel}${marker.hasBreakpoint ? ' • breakpoint' : ''}${marker.isActiveExecution ? ' • active execution' : ''}`}
-                    >
-                        {marker.hasBreakpoint && (
-                            <span
-                                style={{
-                                    background: t.accent.red,
-                                    borderRadius: '50%',
-                                    boxShadow: `0 0 ${3 * uiScale}px rgba(0, 0, 0, 0.45)`,
-                                    height: `${4 * uiScale}px`,
-                                    position: 'absolute',
-                                    right: `${uiScale}px`,
-                                    top: '50%',
-                                    transform: 'translateY(-50%)',
-                                    width: `${4 * uiScale}px`,
-                                }}
-                            />
-                        )}
-                    </div>
-                ))}
+                <MinimapMarkers rows={rows} uiScale={uiScale} />
 
                 <div
                     style={{
@@ -194,6 +150,7 @@ export function TimelineMinimap({
                         position: 'absolute',
                         top: `${viewportTopRatio * 100}%`,
                         width: '100%',
+                        zIndex: 2,
                     }}
                 />
             </div>
@@ -244,6 +201,63 @@ export function TimelineMinimap({
         </div>
     );
 }
+
+const MinimapMarkers = memo(function MinimapMarkers({ rows, uiScale }: Pick<Properties, 'rows' | 'uiScale'>) {
+    const total = Math.max(1, rows.length);
+    const rowHeightPercent = Math.max(100 / total, 0.45);
+    const markers: ({ end: number; } & TimelineMinimapRow)[] = [];
+    for (const row of rows) {
+        const previous = markers.at(-1);
+        if (rows.length > 100 && previous &&
+            !previous.hasBreakpoint && !previous.isActiveExecution &&
+            !row.hasBreakpoint && !row.isActiveExecution &&
+            previous.typeLabel === row.typeLabel && previous.color === row.color) {
+            previous.end = row.index;
+        } else {
+            markers.push({ ...row, end: row.index });
+        }
+    }
+
+    return (
+        <>
+            {markers.map((marker) => (
+                <div
+                    key={marker.pathKey}
+                    style={{
+                        background: marker.isActiveExecution ? t.accent.green : marker.color,
+                        borderLeft: marker.isActiveExecution ? `2px solid ${t.text.primary}` : undefined,
+                        boxShadow: marker.hasBreakpoint ? `inset -${2 * uiScale}px 0 0 ${t.accent.red}` : undefined,
+                        height: `${rowHeightPercent + (marker.end - marker.index) * 100 / total}%`,
+                        left: 0,
+                        minHeight: `${1 * uiScale}px`,
+                        opacity: marker.isActiveExecution ? 1 : 0.9,
+                        position: 'absolute',
+                        top: `${marker.index * 100 / total}%`,
+                        width: '100%',
+                        zIndex: marker.hasBreakpoint || marker.isActiveExecution ? 1 : undefined,
+                    }}
+                    title={`Type: ${marker.typeLabel}${marker.hasBreakpoint ? ' • breakpoint' : ''}${marker.isActiveExecution ? ' • active execution' : ''}`}
+                >
+                    {marker.hasBreakpoint && (
+                        <span
+                            style={{
+                                background: t.accent.red,
+                                borderRadius: '50%',
+                                boxShadow: `0 0 ${3 * uiScale}px rgba(0, 0, 0, 0.45)`,
+                                height: `${4 * uiScale}px`,
+                                position: 'absolute',
+                                right: `${uiScale}px`,
+                                top: '50%',
+                                transform: 'translateY(-50%)',
+                                width: `${4 * uiScale}px`,
+                            }}
+                        />
+                    )}
+                </div>
+            ))}
+        </>
+    );
+});
 
 function LegendRow({
     color,

@@ -1,3 +1,7 @@
+import type { ReleaseReadiness } from '@zeffuro/zerith-core/utils/ReleaseReadiness';
+
+import { EXPORT_RECEIPT_FILE } from '@zeffuro/zerith-core/utils/ReleaseReadiness';
+
 import type { BrowserFolderExportTarget } from './browserFolderExport';
 import type { BrowserDesktopExportArtifactManifest } from './browserParityReport';
 import type { ExportOwnership } from './exportOwnership';
@@ -17,11 +21,11 @@ export type ExportGameOptions = {
     zip?: boolean;
     zipFile?: string;
 };
-
 export type ExportGameResult = {
     artifactManifest?: BrowserDesktopExportArtifactManifest;
     executablePath?: string;
     outDirectory?: string;
+    readiness?: ReleaseReadiness;
     stderr: string;
     stdout: string;
     zipPath?: string;
@@ -43,7 +47,7 @@ export type ExportProfileCatalogId = 'desktop-tauri' | 'github-pages-dual' | Exp
 type ExportGameRequest = {
     base?: string;
     cachePolicy?: ExportCachePolicy;
-    files: ({ bytes: number[]; path: string } | { path: string; sourcePath: string })[];
+    files: ({ bytes: number[]; path: string } | { path: string; sha256?: string; sourcePath: string })[];
     gamePath: string;
     outDir?: string;
     zip?: boolean;
@@ -65,12 +69,17 @@ export async function exportGame(gamePath: string, options: ExportGameOptions = 
 
     const { prepareWebGameArtifacts } = await import('./webGameArtifacts');
     assertExportCurrent(isCurrent);
-    const { artifactManifest, files, nativeFiles } = await prepareWebGameArtifacts(gamePath, resolvedOptions, { nativeProjectFiles: true });
+    const { artifactManifest, files, nativeFiles, readiness } = await prepareWebGameArtifacts(gamePath, resolvedOptions, { nativeProjectFiles: true });
     assertExportCurrent(isCurrent);
+    const generated = Object.entries(files).map(([path, bytes]) => ({ bytes: [...bytes], path }));
     const request: ExportGameRequest = {
         base: resolvedOptions.base,
         cachePolicy: resolvedOptions.cachePolicy,
-        files: [...Object.entries(files).map(([path, bytes]) => ({ bytes: [...bytes], path })), ...nativeFiles],
+        files: [
+            ...generated.filter(file => file.path !== EXPORT_RECEIPT_FILE),
+            ...nativeFiles,
+            ...generated.filter(file => file.path === EXPORT_RECEIPT_FILE),
+        ],
         gamePath,
         outDir: resolvedOptions.outDir,
         zip: resolvedOptions.zip,
@@ -82,7 +91,7 @@ export async function exportGame(gamePath: string, options: ExportGameOptions = 
     assertExportCurrent(isCurrent);
     const result = await invoke<ExportGameResult>(command, { request });
     assertExportCurrent(isCurrent);
-    return { ...result, artifactManifest };
+    return { ...result, artifactManifest, readiness };
 }
 
 export function getExportProfileCatalog(): ExportProfileCatalogEntry[] {

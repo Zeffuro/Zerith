@@ -1,4 +1,4 @@
-import { type KeyboardEventHandler, useCallback, useEffect, useRef, useState } from 'react';
+import { type KeyboardEventHandler, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useRecentProjects } from '../../hooks/useRecentProjects';
 import { createBrowserParityReport } from '../../services/browserParityReport';
@@ -14,6 +14,7 @@ import { createEditorUpdateDiagnosticsReport } from '../../services/editorUpdate
 import { fsOpenPath } from '../../services/fs';
 import { openLocalizationWorkbenchTab } from '../../services/localizationWorkbench';
 import { openProjectEntry } from '../../services/openProjectEntry';
+import { canContinuePreview, getPreviewSourceGate, subscribePreviewSourceGate } from '../../services/previewSourceGate';
 import { runSavedProjectValidation } from '../../services/projectValidationRun';
 import { isTauriRuntime } from '../../services/runtime/runtimeEnvironment';
 import { executeConsoleMessageAction } from '../../store/actions/consoleMessageActions';
@@ -94,6 +95,8 @@ export function CommandPalette({ onRequestClose, uiScale }: Properties) {
     const stopTrigger = useEditorStore((state) => state.stopTrigger);
 
     const isRunning = playTrigger > stopTrigger;
+    const sourceGate = useSyncExternalStore(subscribePreviewSourceGate, getPreviewSourceGate);
+    const mayContinue = canContinuePreview(sourceGate, isRunning, isPlaybackPaused);
     const availableThemeKeys = getThemeRegistry(customThemes).map((theme) => theme.key);
 
     const handleOpenInitialProjectEntry = useCallback(async () => {
@@ -213,7 +216,7 @@ export function CommandPalette({ onRequestClose, uiScale }: Properties) {
         deleteDockLayoutPreset,
         dockLayoutPresets,
         editorUpdatesSupported: isTauriRuntime(),
-        isPlaybackPaused,
+        isPlaybackPaused: sourceGate.blocked || isPlaybackPaused,
         isRunning,
         markManualSave,
         migrateProjectContent: handleMigrateProjectContent,
@@ -227,6 +230,8 @@ export function CommandPalette({ onRequestClose, uiScale }: Properties) {
         openProjectInCurrentWindow: openRecentProject,
         openReleaseNotesModal,
         openSettingsModal,
+        previewContinuationUnavailable: sourceGate.blocked && !mayContinue,
+        previewHandoff: sourceGate.transferring ? 'restoring' as const : (sourceGate.transferReady ? 'resume-required' as const : undefined),
         projectPath,
         recentProjects,
         resetDockLayout,

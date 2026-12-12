@@ -8,6 +8,7 @@ export type CommandContextMenuState = (ContextMenuAnchor & {
     canPlayFrom: boolean;
     onAction: (action: Action) => void;
     onClose: () => void;
+    pathKey: string;
 }) | undefined;
 
 type Action =

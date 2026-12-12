@@ -47,7 +47,7 @@
     "src/windows_shell_path.rs": "251e04f91384282c792a0f307bdb51776f51bbf3f810dd2f5661c93ff7e5c329"
   },
   "localPatches": {
-    "Cargo.toml": "1b71967e80196fb3e1fc92afffdab46aa2fa6f55bb5a73bf6f7d85d9cdd22c6e",
+    "Cargo.toml": "e44bf9f1e0e26454b89cf9e3f3382b91ed7226903b5341e52cfcd479e5fca20c",
     "src/reveal_item_in_dir.rs": "fcb59c8f277c584dd1f27fed77016bb99dce0054de5a6167af906008cea00f3d"
   }
 }

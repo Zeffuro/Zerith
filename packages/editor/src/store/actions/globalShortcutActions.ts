@@ -7,6 +7,7 @@ import type { ScriptPath } from '../../utils/scriptPathUtilities';
 
 import { dispatchAudiosheetShortcut } from '../../services/audiosheetShortcuts';
 import { fsOpenPath } from '../../services/fs';
+import { canContinuePreview, getPreviewSourceGate } from '../../services/previewSourceGate';
 import { isTauriRuntime } from '../../services/runtime/runtimeEnvironment';
 import { getThemeRegistry } from '../../theme/themeRegistry';
 import { isRecord } from '../../utils/typeGuards';
@@ -88,10 +89,10 @@ export async function executeGlobalShortcutAction(action: GlobalShortcutAction):
 
         case 'continueOrPlay': {
             const editor = useEditorStore.getState();
+            const gate = getPreviewSourceGate();
+            if (gate.transferring) return true;
             if (isPlaybackRunning(editor)) {
-                if (editor.isPlaybackPaused) {
-                    editor.triggerResume();
-                }
+                if (canContinuePreview(gate, true, editor.isPlaybackPaused)) editor.triggerResume();
                 return true;
             }
             editor.triggerPlay();
@@ -202,7 +203,7 @@ export async function executeGlobalShortcutAction(action: GlobalShortcutAction):
 
         case 'stepPlayback': {
             const editor = useEditorStore.getState();
-            if (!isPlaybackRunning(editor) || !editor.isPlaybackPaused) return false;
+            if (!canContinuePreview(getPreviewSourceGate(), isPlaybackRunning(editor), editor.isPlaybackPaused, false)) return false;
             editor.triggerStep();
             return true;
         }

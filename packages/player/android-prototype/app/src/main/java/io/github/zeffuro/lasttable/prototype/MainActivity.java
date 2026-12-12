@@ -16,7 +16,6 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 import androidx.webkit.WebViewAssetLoader;
-import androidx.webkit.WebViewFeature;
 
 import java.io.File;
 
@@ -87,7 +86,8 @@ public final class MainActivity extends Activity {
         content.addView(webView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(content);
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+        AndroidSaves bridge = new AndroidSaves(new File(getFilesDir(), "zerith-saves"), GAME_ORIGIN, GAME_URL);
+        if (!bridge.attach(webView)) {
             webView.loadDataWithBaseURL(null, """
                 <!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1">
                 <title>The Last Table</title><body style="background:#171412;color:#fff;font:1rem sans-serif;padding:1rem">
@@ -95,8 +95,7 @@ public final class MainActivity extends Activity {
                 """, "text/html", "UTF-8", null);
             return;
         }
-        saves = new AndroidSaves(new File(getFilesDir(), "zerith-saves"), GAME_ORIGIN, GAME_URL);
-        saves.attach(webView);
+        saves = bridge;
         webView.loadUrl(GAME_URL);
     }
 

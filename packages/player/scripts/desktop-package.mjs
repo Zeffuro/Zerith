@@ -9,6 +9,8 @@ import { zipSync } from 'fflate';
 const playerRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const metadataName = 'zerith.desktop.json';
 const runtimeError = 'Prebuilt player missing or invalid. Reinstall the editor or provide a valid desktop runtime with --runtimeDir';
+const archiveName = 'game.zpack';
+export const DESKTOP_RECEIPT_FILE = 'desktop-export-receipt.json';
 
 function metadataText(value, fallback, field) {
     const text = typeof value === 'string' ? value.trim() : '';
@@ -117,9 +119,18 @@ export function writeDesktopPackage(out, runtime, metadata) {
     entries[metadataName] = [metadataBytes, { mtime: new Date(1980, 0, 1) }];
     const archive = zipSync(entries, { level: 9 });
     if (archive.length > 0xffffffff) throw new Error('Desktop archive exceeds the CLI 4 GiB ZIP limit');
-    fs.writeFileSync(path.join(out, 'game.zpack'), archive, { flag: 'wx' });
+    fs.writeFileSync(path.join(out, archiveName), archive, { flag: 'wx' });
     const executable = path.join(out, runtime.executable);
     fs.writeFileSync(executable, runtime.bytes, { flag: 'wx', mode: 0o755 });
     if (process.platform !== 'win32') fs.chmodSync(executable, 0o755);
+    const receipt = {
+        formatVersion: 1,
+        artifacts: [artifactReceipt(runtime.executable, runtime.bytes), artifactReceipt(archiveName, archive)],
+    };
+    fs.writeFileSync(path.join(out, DESKTOP_RECEIPT_FILE), `${JSON.stringify(receipt, null, 2)}\n`, { flag: 'wx', flush: true });
     return executable;
+}
+
+function artifactReceipt(path, bytes) {
+    return { path, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
 }

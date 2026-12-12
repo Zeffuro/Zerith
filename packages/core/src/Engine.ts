@@ -46,7 +46,7 @@ import { NarrativeCheckpointController } from './runtime/NarrativeCheckpointCont
 import { capturedNarrativeParticipantsCurrent, captureNarrativeParticipants } from './runtime/narrativeRestoreRegistry';
 import { nativeCheckpointBindings } from './runtime/nativeCheckpointBindings';
 import { PresentationAccessibility, type PresentationAccessibilitySettings } from './runtime/presentationAccessibility';
-import { assertReproducerContinuation, parseReproducerSave } from './runtime/reproducerValidation';
+import { assertReproducerContinuation, parsePreviewHandoffSave, parseReproducerSave } from './runtime/reproducerValidation';
 import { registerSaveNarrativeSource } from './runtime/saveNarrativeState';
 import { RuntimePluginRegistry } from './RuntimePluginRegistry';
 import { SchemaRegistry } from './schemas';
@@ -410,48 +410,12 @@ export class Engine {
             finishEngineRestore(this, operation);
         }
     }
-    public async restoreReproducerSave(input: unknown, options: Readonly<{ owns: () => boolean; signal?: AbortSignal }>): Promise<void> {
-        const { owns: callerOwns, signal } = options;
-        if (!nativeCheckpointBindings(this) || !this.isStarted || signal?.aborted || hasActiveEngineRestore(this)) throw new Error('Start a validated preview before restoring a preview snapshot.');
-        const admission = this.saveLoadSequence, revision = SchemaRegistry.revision;
-        const run = captureNativeExecutionRunIdentity(this.flow);
-        const environment = captureEngineCheckpointEnvironment(this);
-        const models = jointRestoreParticipants(this.scenes, this.flow);
-        if (models.flow.isSuspended()) throw new Error('Finish any current preview suspension before restoring a preview snapshot.');
-        const catalog = models.scene.catalog();
-        if (!catalog || models.scene.isLoading()) throw new Error('Wait for native preview navigation to settle before restoring.');
-        const flow = models.flow.capture(), scene = models.scene.capture();
-        const narrative = captureNarrativeParticipants({ flow: this.flow, history: this.history, items: this.items, scene: this.scenes, state: this.stateManager });
-        const environmentCurrent = () => !signal?.aborted && environment.current() && nativeCheckpointBindings(this)
-            && revision === SchemaRegistry.revision;
-        const stable = () => run?.() === true && environmentCurrent();
-        const baseline = () => scene.current() && flow.current() && capturedNarrativeParticipantsCurrent(narrative);
-        const canAdmit = () => stable() && baseline() && this.saveLoadSequence === admission && !hasActiveEngineRestore(this);
-        if (!canAdmit() || callerOwns() !== true || !canAdmit()) throw new Error('This preview snapshot restore was cancelled.');
-        const { renderedChoice, ...save } = parseReproducerSave(input);
-        if (!canAdmit()) throw new Error('Preview changed during preview snapshot validation.');
-        if (catalog.fingerprint(save.sceneName) !== save.continuation.sourceFingerprint) throw new Error('The preview snapshot scene or macro source differs from this preview.');
-        assertReproducerContinuation(save.continuation, save.sceneName, unit => catalog.read(unit));
-        if (!canAdmit() || callerOwns() !== true || !canAdmit()) throw new Error('Preview changed during preview snapshot validation.');
+    public async restorePreviewHandoffSave(input: unknown, options: Readonly<{ owns: () => boolean; signal?: AbortSignal }>): Promise<void> {
+        await this.#restoreOwnedPreviewSave(input, options, true);
+    }
 
-        const sequence = ++this.saveLoadSequence;
-        const operation = beginEngineRestore(this);
-        const replayCurrent = () => !operation.signal.aborted && this.saveLoadSequence === sequence && environmentCurrent();
-        const current = () => run?.() === true && replayCurrent();
-        const owns = () => current() && callerOwns() === true && current();
-        const abort = () => operation.abort();
-        signal?.addEventListener('abort', abort, { once: true });
-        try {
-            if (signal?.aborted) abort();
-            if (!owns() || !baseline()) throw new Error('This preview snapshot restore was cancelled.');
-            this.checkpointHistory?.cancelRestore();
-            if (!owns() || !baseline()) throw new Error('Preview changed while claiming preview snapshot restore.');
-            await restoreEngineSave(this, save, owns, (isCurrent, except) => this.resetPresentationForRestore(except, isCurrent), operation.signal,
-                { ownsReplay: () => replayCurrent() && callerOwns() === true && replayCurrent(), renderedChoice });
-        } finally {
-            signal?.removeEventListener('abort', abort);
-            finishEngineRestore(this, operation);
-        }
+    public async restoreReproducerSave(input: unknown, options: Readonly<{ owns: () => boolean; signal?: AbortSignal }>): Promise<void> {
+        await this.#restoreOwnedPreviewSave(input, options);
     }
 
     public resume(owns: () => boolean = () => true) {
@@ -522,5 +486,51 @@ export class Engine {
     public stopHistoryVoice(): void { this.#historyVoice.stop(); }
 
     private _assetResolver: AssetResolver = (url) => url;
+
+    async #restoreOwnedPreviewSave(input: unknown, options: Readonly<{ owns: () => boolean; signal?: AbortSignal }>, handoff = false): Promise<void> {
+        const { owns: callerOwns, signal } = options;
+        if (!nativeCheckpointBindings(this) || !this.isStarted || signal?.aborted || hasActiveEngineRestore(this)) throw new Error('Start a validated preview before restoring a preview snapshot.');
+        const admission = this.saveLoadSequence, revision = SchemaRegistry.revision;
+        const run = captureNativeExecutionRunIdentity(this.flow);
+        const environment = captureEngineCheckpointEnvironment(this);
+        const models = jointRestoreParticipants(this.scenes, this.flow);
+        if (models.flow.isSuspended()) throw new Error('Finish any current preview suspension before restoring a preview snapshot.');
+        const catalog = models.scene.catalog();
+        if (!catalog || models.scene.isLoading()) throw new Error('Wait for native preview navigation to settle before restoring.');
+        const flow = models.flow.capture(), scene = models.scene.capture();
+        const narrative = captureNarrativeParticipants({ flow: this.flow, history: this.history, items: this.items, scene: this.scenes, state: this.stateManager });
+        const environmentCurrent = () => !signal?.aborted && environment.current() && nativeCheckpointBindings(this)
+            && revision === SchemaRegistry.revision;
+        const stable = () => run?.() === true && environmentCurrent();
+        const baseline = () => scene.current() && flow.current() && capturedNarrativeParticipantsCurrent(narrative);
+        const canAdmit = () => stable() && baseline() && this.saveLoadSequence === admission && !hasActiveEngineRestore(this);
+        if (!canAdmit() || callerOwns() !== true || !canAdmit()) throw new Error('This preview snapshot restore was cancelled.');
+        const parsed = handoff ? parsePreviewHandoffSave(input) : { history: undefined, save: parseReproducerSave(input) };
+        const { renderedChoice, ...save } = parsed.save;
+        if (!canAdmit()) throw new Error('Preview changed during preview snapshot validation.');
+        if (catalog.fingerprint(save.sceneName) !== save.continuation.sourceFingerprint) throw new Error('The preview snapshot scene or macro source differs from this preview.');
+        assertReproducerContinuation(save.continuation, save.sceneName, unit => catalog.read(unit));
+        if (!canAdmit() || callerOwns() !== true || !canAdmit()) throw new Error('Preview changed during preview snapshot validation.');
+
+        const sequence = ++this.saveLoadSequence;
+        const operation = beginEngineRestore(this);
+        const replayCurrent = () => !operation.signal.aborted && this.saveLoadSequence === sequence && environmentCurrent();
+        const current = () => run?.() === true && replayCurrent();
+        const owns = () => current() && callerOwns() === true && current();
+        const abort = () => operation.abort();
+        signal?.addEventListener('abort', abort, { once: true });
+        try {
+            if (signal?.aborted) abort();
+            if (!owns() || !baseline()) throw new Error('This preview snapshot restore was cancelled.');
+            const history = handoff ? this.checkpoints : this.checkpointHistory;
+            history?.cancelRestore();
+            if (!owns() || !baseline()) throw new Error('Preview changed while claiming preview snapshot restore.');
+            await restoreEngineSave(this, save, owns, (isCurrent, except) => this.resetPresentationForRestore(except, isCurrent), operation.signal,
+                { ownsReplay: () => replayCurrent() && callerOwns() === true && replayCurrent(), renderedChoice, requiredHistory: parsed.history });
+        } finally {
+            signal?.removeEventListener('abort', abort);
+            finishEngineRestore(this, operation);
+        }
+    }
 
 }

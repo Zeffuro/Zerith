@@ -6,6 +6,8 @@ import HtmlWorker from 'monaco-editor/language/html/html.worker.js?worker';
 import JsonWorker from 'monaco-editor/language/json/json.worker.js?worker';
 import TypeScriptWorker from 'monaco-editor/language/typescript/ts.worker.js?worker';
 
+import { createMonacoTheme, zerithMonacoTheme } from '../theme/monacoTheme';
+
 globalThis.MonacoEnvironment = {
     getWorker(_moduleId, label) {
         if (label === 'json') return new JsonWorker();
@@ -17,3 +19,8 @@ globalThis.MonacoEnvironment = {
 };
 
 loader.config({ monaco });
+
+export function syncMonacoTheme(): void {
+    monaco.editor.defineTheme(zerithMonacoTheme, createMonacoTheme());
+    monaco.editor.setTheme(zerithMonacoTheme);
+}

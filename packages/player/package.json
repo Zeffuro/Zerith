@@ -43,12 +43,12 @@
     "test:runtime-smoke": "node ./scripts/exported-runtime-smoke.mjs"
   },
   "dependencies": {
-    "fflate": "^0.8.3",
-    "vite": "^8.3.8",
+    "fflate": "^0.8.4",
+    "vite": "^8.4.2",
     "@zeffuro/zerith-core": "^0.1.0"
   },
   "devDependencies": {
-    "@types/node": "^22.20.5",
-    "typescript": "^6.0.3"
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
   }
 }

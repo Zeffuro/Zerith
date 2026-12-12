@@ -150,7 +150,7 @@ test('keeps playback and base coverage available when optional ending declaratio
 });
 
 
-test('refuses an unapplied raw manifest draft while the saved projection remains clean', async ({ page }) => {
+test('refuses an unapplied raw manifest draft while the saved file remains unchanged', async ({ page }) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await setup(page);
@@ -160,18 +160,26 @@ test('refuses an unapplied raw manifest draft while the saved projection remains
     await ready(page, root);
     await page.evaluate(async root => (await import('/src/services/openProjectEntry/index.ts')).openProjectEntry(`${root}/game.json`, 'game.json', { forceView: 'json' }), root);
     await dock(page, 'editor');
+    const path = `${root}/game.json`;
+    const readManifest = () => page.evaluate(async path => (await import('/src/services/fs/browserFsAdapter.ts')).browserFsAdapter.readTextFile(path), path);
+    const saved = await readManifest();
+    expect(JSON.parse(saved).scenes).toBeTruthy();
+    const manifestState = () => page.evaluate(async path => {
+        const tab = (await import('/src/store/useWorkbenchStore.ts')).useWorkbenchStore.getState().tabs.find(tab => tab.path === path);
+        const project = (await import('/src/store/storeBootstrap.ts')).useProjectStore.getState();
+        return { dirty: !!tab?.dirty, projectDirty: project.isFileDirty(path), separateDraft: tab?.jsonEditorDraft, saved: tab?.savedTextContent, text: tab?.textContent };
+    }, path);
+    const draft = { dirty: true, projectDirty: true, separateDraft: undefined, saved, text: `${saved}\n{invalid` };
     const input = page.locator('.monaco-editor .native-edit-context, .monaco-editor textarea.inputarea:not([readonly])').first();
     await input.focus(); await page.keyboard.press('Control+End'); await page.keyboard.insertText('\n{invalid');
-    await expect.poll(() => page.evaluate(async () => {
-        const tab = (await import('/src/store/useWorkbenchStore.ts')).useWorkbenchStore.getState().activeTab();
-        return { basis: tab?.jsonEditorDraft?.basis, clean: !tab?.dirty && tab?.textContent === tab?.savedTextContent, invalid: tab?.jsonEditorDraft?.text.endsWith('{invalid') };
-    })).toEqual({ basis: 'file', clean: true, invalid: true });
+    await expect.poll(manifestState).toEqual(draft);
     await page.evaluate(async root => (await import('/src/services/openProjectEntry/index.ts')).openProjectEntry(`${root}/macros.json`, 'macros.json', { forceView: 'json' }), root);
-    await expect.poll(() => page.evaluate(async root => (await import('/src/store/useWorkbenchStore.ts')).useWorkbenchStore.getState().tabs.find(tab => tab.path === `${root}/game.json`)?.jsonEditorDraft?.text.endsWith('{invalid'), root)).toBe(true);
+    await expect.poll(manifestState).toEqual(draft);
     let region = await panel(page);
     await region.getByRole('button', { name: 'Refresh read progress', exact: true }).click();
     await expect(region).toContainText('Source: unavailable');
     await expect(region.getByRole('table')).toHaveCount(0);
+    expect(await readManifest()).toBe(saved);
     await page.evaluate(async root => {
         const workbench = (await import('/src/store/useWorkbenchStore.ts')).useWorkbenchStore;
         const manifest = workbench.getState().tabs.find(tab => tab.path === `${root}/game.json`);
@@ -185,9 +193,9 @@ test('refuses an unapplied raw manifest draft while the saved projection remains
         if (!resource) return;
         const api = await import(resource.name);
         const editor = api.editor.getEditors().find(editor => editor.hasTextFocus());
-        const text = editor?.getModel()?.getValue();
-        return text === undefined ? undefined : { invalid: text.endsWith('{invalid'), valid: !!JSON.parse(text).scenes };
-    })).toEqual({ invalid: false, valid: true });
+        return editor?.getModel()?.getValue();
+    })).toBe(saved);
+    expect(await manifestState()).toEqual({ dirty: false, projectDirty: false, separateDraft: undefined, saved, text: saved });
     region = await panel(page);
     await region.getByRole('button', { name: 'Refresh read progress', exact: true }).click();
     await expect(region).toContainText('Source: ready');
@@ -201,5 +209,6 @@ test('refuses an unapplied raw manifest draft while the saved projection remains
     region = await panel(page);
     await region.getByRole('button', { name: 'Refresh read progress', exact: true }).click();
     await expect(region).toContainText('Source: unavailable');
+    await expect(region.getByRole('table')).toHaveCount(0);
     expect(errors).toEqual([]);
 });

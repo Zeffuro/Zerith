@@ -1,7 +1,6 @@
 import ReactDOM from "react-dom/client";
 
 import App from "./App";
-import './services/monacoSetup';
 import './styles/flexlayout-zerith.css';
 
 async function boot(): Promise<void> {
@@ -18,5 +17,4 @@ async function boot(): Promise<void> {
     ReactDOM.createRoot(document.querySelector("#root") as HTMLElement).render(<App />);
 }
 
-// eslint-disable-next-line unicorn/prefer-top-level-await -- Keep the WebView entry compatible with the build target.
 void boot().catch((error: unknown) => console.error('Editor startup failed:', error));

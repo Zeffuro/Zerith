@@ -11,7 +11,7 @@ export type RuntimeCheckpointMetadata = { lineId?: string; scene: string; speake
 export type RuntimeCheckpointSource = {
     capture: () => object;
     current: (handle: object) => boolean;
-    materialize: (handle: object) => FlowContinuation;
+    materialize: (handle: object, exportBatch?: object) => FlowContinuation;
     release: (handle: object) => void;
     stats: () => { logicalBytes: number };
 };
@@ -90,17 +90,17 @@ export class RuntimeCheckpointHistory {
         return [...this.#frames].map(([handle, frame]) => ({ handle, metadata: { ...frame.metadata } }));
     }
 
-    materialize(handle: RuntimeCheckpointHandle, owns: () => boolean): { continuation: FlowContinuation; metadata: RuntimeCheckpointMetadata; scene: string } & FrameSnapshot {
+    materialize(handle: RuntimeCheckpointHandle, owns: () => boolean, exportBatch?: object): { continuation: FlowContinuation; metadata: RuntimeCheckpointMetadata; scene: string } & FrameSnapshot {
         if (!owns()) throw new Error('Checkpoint restore owner changed.');
         const epoch = this.#epoch;
         const frame = this.#frames.get(handle);
         if (!frame || !this.#source.current(frame.source)) throw new Error('Checkpoint is foreign, expired or released.');
-        const continuation = this.#source.materialize(frame.source);
+        const continuation = exportBatch === undefined ? this.#source.materialize(frame.source) : this.#source.materialize(frame.source, exportBatch);
         if (!owns() || epoch !== this.#epoch || this.#frames.get(handle) !== frame || !this.#source.current(frame.source)) throw new Error('Checkpoint restore owner changed.');
         return { ...this.#snapshot(frame), continuation, metadata: { ...frame.metadata }, scene: frame.scene };
     }
 
-    prepareImport(input: readonly ImportedCheckpointFrame[]): object {
+    prepareImport(input: readonly ImportedCheckpointFrame[]): Readonly<{ current: () => boolean }> {
         const epoch = this.#epoch;
         const detached = cloneBoundedJsonData(input, { bytes: Math.min(16 * 1024 * 1024 + 1024, this.#maxStateBytes + 1024), depth: 68, nodes: 1_000_000, omitUndefined: true });
         if (!Array.isArray(detached)) throw new TypeError('Imported checkpoints must be an array.');
@@ -114,7 +114,9 @@ export class RuntimeCheckpointHistory {
         });
         if (bytes > this.#maxStateBytes) throw new Error('Imported checkpoint state exceeds the history budget.');
         if (epoch !== this.#epoch) throw new Error('Checkpoint history changed during import preparation.');
-        const token = Object.freeze({}); this.#prepared.set(token, { epoch, frames }); return token;
+        const token = Object.freeze({ current: () => this.#prepared.get(token)?.epoch === this.#epoch });
+        this.#prepared.set(token, { epoch, frames });
+        return token;
     }
 
     read(handle: RuntimeCheckpointHandle, owns: () => boolean): { source: object } & FrameSnapshot {

@@ -5,9 +5,17 @@ import type { ItemManifestEntry } from './Item';
 import type { LocalizationConfig } from './Localization';
 import type { ReadAnalyticsConfig } from './ReadAnalytics';
 
+export type BackgroundAssetMove = ({ commandIndex: 0; version: 1 } | { commandIndex: number; version: 2 }) & {
+    from: string;
+    scene: string;
+    sha256: string;
+    to: string;
+};
+
 export interface GameManifest {
     $schema?: string;
     author?: string;
+    backgroundAssetMove?: BackgroundAssetMove;
     characters?: Record<string, CharacterDefinition> | string;
     description?: string;
     id?: string;

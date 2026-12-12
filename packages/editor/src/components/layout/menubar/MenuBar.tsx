@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useDismissiblePopup } from '../../../hooks/useDismissiblePopup';
 import { usePlaytestRunning } from '../../../hooks/usePlaytestRunning';
@@ -12,13 +12,15 @@ import {
     runEditorUpdateCheck,
 } from '../../../services/editorUpdateClient';
 import { openFirstVnGuide } from '../../../services/firstVn/guide';
-import { fsPickProjectManifest } from '../../../services/fs';
+import { fsPickDirectory, fsPickProjectManifest } from '../../../services/fs';
 import { openLocalizationWorkbenchTab } from '../../../services/localizationWorkbench';
 import { openProjectEntry } from '../../../services/openProjectEntry';
+import { canContinuePreview, getPreviewSourceGate, subscribePreviewSourceGate } from '../../../services/previewSourceGate';
 import { isTauriRuntime } from '../../../services/runtime/runtimeEnvironment';
 import { closeEditorWindow, openExternalUrl } from '../../../services/runtime/windowControls';
+import { joinSavedProjectPath } from '../../../services/savedProjectInventory';
 import { saveAndOpenProjectAs } from '../../../store/actions/projectDestinationActions';
-import { executeCloseProjectAction, executeOpenProjectInCurrentWindow } from '../../../store/actions/projectOpenActions';
+import { beginProjectOpenRequest, executeCloseProjectAction, executeOpenProjectInCurrentWindow } from '../../../store/actions/projectOpenActions';
 import { useProjectStore } from '../../../store/storeBootstrap';
 import { useScriptStore } from '../../../store/storeBootstrap';
 import { useEditorStore } from '../../../store/useEditorStore';
@@ -34,6 +36,7 @@ type MenuKey = 'Debug' | 'Edit' | 'File' | 'Help' | 'Run' | 'View';
 
 export function MenuBar({ uiScale }: { uiScale: number }) {
     const rootReference = useRef<HTMLDivElement>(null);
+    const sourceGate = useSyncExternalStore(subscribePreviewSourceGate, getPreviewSourceGate);
     const [openMenu, setOpenMenu] = useState<MenuKey | undefined>();
 
     const {
@@ -127,6 +130,29 @@ export function MenuBar({ uiScale }: { uiScale: number }) {
         }
     }, [addRecentProject, handleOpenInitialProjectEntry, openRecentProject, supportsRecentProjects]);
 
+    const handleRecoverAssetMove = useCallback(async () => {
+        const request = beginProjectOpenRequest();
+        try {
+            const directory = await fsPickDirectory('Select the project folder with the interrupted asset move');
+            if (!directory || !request.isCurrent()) return;
+            const { promptPendingAssetRefactor } = await import('../../../services/assetRefactorActions');
+            if (!request.isCurrent()) return;
+            const recovery = await promptPendingAssetRefactor(directory, request.isCurrent);
+            if (recovery === 'none') {
+                announceOperationStatus('No interrupted asset move was found in that project.');
+                return;
+            }
+            if (recovery !== 'recovered') return;
+            const manifestPath = joinSavedProjectPath(directory, 'game.json');
+            const opened = await executeOpenProjectInCurrentWindow(manifestPath, { request });
+            if (opened.status === 'cancelled') return;
+            if (supportsRecentProjects) addRecentProject(manifestPath);
+            if (opened.status === 'opened-current') await handleOpenInitialProjectEntry();
+        } catch (error) {
+            if (request.isCurrent()) announceOperationStatus(error instanceof Error ? error.message : String(error), 'error');
+        }
+    }, [addRecentProject, announceOperationStatus, handleOpenInitialProjectEntry, supportsRecentProjects]);
+
     const handleSave = useCallback(async () => {
         if (!activeFile) return;
         markManualSave();
@@ -196,6 +222,8 @@ export function MenuBar({ uiScale }: { uiScale: number }) {
 
     const isPlaytestRunning = usePlaytestRunning();
     const isRunning = playTrigger > stopTrigger || isPlaytestRunning;
+    const canContinue = canContinuePreview(sourceGate, isRunning, isPlaybackPaused);
+    const canStep = canContinuePreview(sourceGate, isRunning, isPlaybackPaused, false);
             const handleSaveLayoutPreset = useCallback(() => {
                 const layoutName = globalThis.prompt('Save current layout as preset', 'My Layout')?.trim();
                 if (!layoutName) return;
@@ -246,6 +274,7 @@ export function MenuBar({ uiScale }: { uiScale: number }) {
         return [
             { label: 'New Project…', onClick: openNewProjectModal, shortcut: 'Ctrl+Shift+N' },
             { label: 'Open Project…', onClick: () => { void handleOpenProject(); }, shortcut: 'Ctrl+O' },
+            ...(isTauriRuntime() ? [{ label: 'Recover Asset Move…', onClick: () => { void handleRecoverAssetMove(); } }] : []),
             ...(supportsRecentProjects
                 ? [{ children: openRecentChildren, label: `Open Recent (${safeRecentProjects.length})` }]
                 : []),
@@ -339,27 +368,27 @@ export function MenuBar({ uiScale }: { uiScale: number }) {
 
     const runItems = useMemo<MenuItem[]>(
         () =>[
-            { label: 'Play', onClick: triggerPlay },
+            { disabled: sourceGate.transferring, label: 'Play', onClick: triggerPlay },
             { label: 'Stop', onClick: triggerStop, shortcut: 'Shift+F5' },
         ],
-        [triggerPlay, triggerStop]
+        [sourceGate.transferring, triggerPlay, triggerStop]
     );
 
     const debugItems: MenuItem[] = [
         {
-            disabled: !isRunning || !isPlaybackPaused,
+            disabled: !canContinue,
             label: 'Continue',
             onClick: triggerResume,
             shortcut: 'F5',
         },
         {
-            disabled: !isRunning || isPlaybackPaused,
+            disabled: !isRunning || isPlaybackPaused || sourceGate.blocked,
             label: 'Pause',
             onClick: triggerPause,
             shortcut: 'F6',
         },
         {
-            disabled: !isRunning || !isPlaybackPaused,
+            disabled: !canStep,
             label: 'Step Over',
             onClick: triggerStep,
             shortcut: 'F10',
@@ -385,7 +414,7 @@ export function MenuBar({ uiScale }: { uiScale: number }) {
         },
         { label: 'Clear All Breakpoints', onClick: clearAllBreakpoints },
         { label: 'sep-debug-1', separator: true },
-        { label: 'Start Playback', onClick: triggerPlay },
+        { disabled: sourceGate.transferring, label: 'Start Playback', onClick: triggerPlay },
         { disabled: !isRunning, label: 'Stop Playback', onClick: triggerStop, shortcut: 'Shift+F5' },
     ];
 

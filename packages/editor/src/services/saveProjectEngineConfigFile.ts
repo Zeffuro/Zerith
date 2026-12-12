@@ -11,7 +11,9 @@ export async function saveProjectEngineConfigFile(path: string, content: string)
         const current = useProjectStore.getState();
         return current.projectGeneration === projectGeneration && current.projectPath === projectPath;
     };
-    await saveWorkbenchTextFile(path, content, isCurrent, () => {
-        if (isProjectEngineConfigPath(path, projectPath)) useProjectStore.getState().bumpTreeRevision();
+    await saveWorkbenchTextFile(path, content, isCurrent, {
+        onSaved: () => {
+            if (isProjectEngineConfigPath(path, projectPath)) useProjectStore.getState().bumpTreeRevision();
+        },
     });
 }

@@ -2,10 +2,11 @@ type WatcherDependencies = {
     invoke: (command: string, arguments_: Record<string, unknown>) => Promise<unknown>;
     listen: (event: string, callback: (event: { payload: WatcherPayload }) => void) => Promise<() => void>;
     onError: (error: unknown) => void;
-    refresh: () => Promise<void>;
+    refresh: (changedPaths?: readonly string[]) => Promise<void>;
 };
-type WatcherPayload = { generation: number; path: string };
+type WatcherPayload = { changedPaths?: null | readonly string[]; generation: number; path: string };
 
+const maxChangedPaths = 64;
 let nextGeneration = Date.now() * 1000;
 
 export function allocateProjectWatcherGeneration(): number {
@@ -29,16 +30,17 @@ export function subscribeToProjectFileWatcher(
     let unlisten: (() => void) | undefined;
     let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
     let refreshing = false;
-    let refreshRequested = false;
+    let changes: 'rescan' | Set<string> | undefined;
 
     const scheduleRefresh = () => {
-        if (disposed || refreshing || timeout !== undefined || !refreshRequested) return;
+        if (disposed || refreshing || timeout !== undefined || changes === undefined) return;
         timeout = globalThis.setTimeout(() => {
             timeout = undefined;
-            refreshRequested = false;
             if (disposed) return;
+            const paths = changes instanceof Set ? [...changes] : undefined;
+            changes = undefined;
             refreshing = true;
-            void dependencies.refresh().catch((error: unknown) => {
+            void dependencies.refresh(paths).catch((error: unknown) => {
                 if (!disposed) dependencies.onError(error);
             }).finally(() => {
                 refreshing = false;
@@ -53,7 +55,12 @@ export function subscribeToProjectFileWatcher(
 
     void dependencies.listen('project:file-changed', (event) => {
         if (disposed || event.payload?.generation !== generation) return;
-        refreshRequested = true;
+        const paths = event.payload.changedPaths;
+        if (changes !== 'rescan' && Array.isArray(paths) && paths.length > 0 && paths.length <= maxChangedPaths && paths.every(path => typeof path === 'string')) {
+            changes ??= new Set();
+            for (const path of paths) changes.add(path);
+            if (changes.size > maxChangedPaths) changes = 'rescan';
+        } else changes = 'rescan';
         scheduleRefresh();
     }).then(async (cleanup) => {
         if (disposed) {

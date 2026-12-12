@@ -22,8 +22,12 @@ const captureOwnedSources = Reflect.get(OwnedContentCatalog.prototype, 'captureR
 export function finishJointScene(scene: JointSceneStage, flow: JointFlowStage): JointSceneModel {
     const owned = flow.admission && ownedContinuationRecord(flow.admission);
     const runtime = owned ? owned.layout : flow.continuation.runtimeScript;
-    const origins: CommandProvenance[] = flow.continuation.provenance ? runtimeProvenance(flow.continuation.provenance, flow.continuation, scene.scene)
-        : runtime.map(entry => entry.kind === 'original' ? authoredProvenance('scene', scene.scene, [entry.originalIndex]) : unknownProvenance('continuation-restore'));
+    const packet = flow.continuation.provenance;
+    // Share the canonical origins so the owned layout guard can use identity.
+    const origins: CommandProvenance[] = owned && (packet ? packet.runtime.every(entry => entry === 'original') : runtime.every(entry => entry.kind === 'original'))
+        ? owned.layoutEntries.map(entry => entry.provenance)
+        : (packet ? runtimeProvenance(packet, flow.continuation, scene.scene)
+            : runtime.map(entry => entry.kind === 'original' ? authoredProvenance('scene', scene.scene, [entry.originalIndex]) : unknownProvenance('continuation-restore')));
     return { index: flow.continuation.nextIndex, navigation: Object.freeze({}), ...(flow.admission ? { layout: ownedLayoutFromAdmission(flow.admission) } : {}),
         origins: freezeOwned(origins), runtime: freezeOwned(runtime), scene: scene.scene };
 }

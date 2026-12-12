@@ -130,7 +130,7 @@ test.describe('preview font project ownership', () => {
             expect((await ready(page, first)).width).toBeCloseTo(a.width, 1);
             await page.evaluate(async family => {
                 globalThis.__priorFontFace = [...document.fonts].find(face => face.family === family);
-                (await import('/src/store/storeBootstrap.ts')).useProjectStore.setState(state => ({ treeRevision: state.treeRevision + 1 }));
+                (await import('/src/store/storeBootstrap.ts')).useProjectStore.getState().bumpTreeRevision();
             }, family);
             await expect.poll(() => page.evaluate(() => document.fonts.has(globalThis.__priorFontFace))).toBe(false);
             expect((await ready(page, first)).width).toBeCloseTo(a.width, 1);

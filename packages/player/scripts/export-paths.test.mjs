@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { unzipSync } from 'fflate';
 
-import { assertExportPaths } from './export-paths.mjs';
+import { assertExportPaths, projectExportFiles } from './export-paths.mjs';
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(scripts, '../../..');
@@ -47,6 +47,16 @@ function cli(script, args, options = {}) {
         ...options, env: { ...process.env, INIT_CWD: options.cwd ?? repository, ...options.env },
     });
 }
+
+test('asset move staging is private and pending recovery blocks the inventory', t => {
+    const { game } = fixture(t);
+    const staging = path.join(game, '.zerith-asset-refactor');
+    fs.mkdirSync(path.join(staging, 'staging'), { recursive: true });
+    fs.writeFileSync(path.join(staging, 'staging', 'journal.json'), '{}');
+    assert.deepEqual([...projectExportFiles(game)].map(file => file.relative).sort(), ['game.json', 'sentinel.bin']);
+    fs.mkdirSync(path.join(staging, 'active'));
+    assert.throws(() => [...projectExportFiles(game)], /Recover the interrupted asset move/u);
+});
 
 test('canonical checks reject equal, ancestor, descendant and junction destinations before writing', t => {
     const project = fixture(t);

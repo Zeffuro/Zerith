@@ -164,7 +164,8 @@ test('exports a copied starter as a browser download with concise options', asyn
     await expect(dialog).toContainText('The export downloads as a ZIP archive.');
     await expect(dialog).not.toContainText(/readiness|parity|planned|smoke|supported|release gate/iu);
     await expect(dialog.getByLabel(/Output folder|ZIP file path/u)).toHaveCount(0);
-    await expect(dialog.locator('button')).toHaveCount(2);
+    await expect(dialog.locator('button')).toHaveCount(3);
+    await expect(dialog.getByRole('button', { name: 'Check project', exact: true })).toBeEnabled();
     await expect(dialog.getByLabel('Compiled content cache')).toBeHidden();
     await expect(dialog.getByLabel('Base URL')).toBeHidden();
     await dialog.getByText('Advanced', { exact: true }).click();

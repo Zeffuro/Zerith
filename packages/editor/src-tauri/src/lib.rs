@@ -1,5 +1,7 @@
 #[path = "../../../desktop-shared/accessibility.rs"]
 mod accessibility;
+#[cfg(desktop)]
+mod asset_refactor;
 mod desktop_export;
 mod export;
 mod git;
@@ -7,6 +9,7 @@ mod installed_smoke;
 mod native_fs;
 mod project_destination;
 mod project_watcher;
+mod startup_project;
 
 use project_watcher::ProjectFileWatcherState;
 use tauri::Manager;
@@ -16,6 +19,21 @@ pub fn run() {
     let smoke =
         installed_smoke::InstalledSmokeState::from_args().expect("invalid installed smoke config");
     let smoke_enabled = smoke.enabled();
+    let mut context = tauri::generate_context!();
+    if !smoke_enabled {
+        if let Some(url) = startup_project::project_url(std::env::args_os().skip(1))
+            .expect("invalid Editor project argument")
+        {
+            let main_window = context
+                .config_mut()
+                .app
+                .windows
+                .iter_mut()
+                .find(|window| window.label == "main")
+                .expect("main Editor window is missing");
+            main_window.url = url;
+        }
+    }
     tauri::Builder::default()
         .manage(smoke)
         .setup(move |app| {
@@ -42,6 +60,12 @@ pub fn run() {
             native_fs::write_text_file_atomic,
             native_fs::write_binary_file_atomic,
             native_fs::copy_asset_file_exclusive,
+            #[cfg(desktop)]
+            asset_refactor::apply_asset_refactor,
+            #[cfg(desktop)]
+            asset_refactor::asset_refactor_status,
+            #[cfg(desktop)]
+            asset_refactor::recover_asset_refactor,
             project_destination::reserve_project_destination,
             project_destination::finish_project_destination,
             git::commands::git_branch_summary,
@@ -60,6 +84,6 @@ pub fn run() {
             project_watcher::start_project_file_watcher,
             project_watcher::stop_project_file_watcher
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

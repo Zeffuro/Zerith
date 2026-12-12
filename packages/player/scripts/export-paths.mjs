@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { assertReceiptPathAvailable } from '@zeffuro/zerith-core/utils/ReleaseReadiness';
+
 function canonicalDestination(destination) {
     const absolute = path.resolve(destination);
     let ancestor = absolute;
@@ -43,11 +45,19 @@ export function* projectExportFiles(gameDirectory) {
         for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
             if (['.dev_docs', '.git', 'node_modules'].includes(entry.name.toLowerCase())) continue;
             const source = path.join(directory, entry.name);
+            if (entry.name.toLowerCase() === '.zerith-asset-refactor') {
+                if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('Asset move recovery directory is invalid.');
+                if (fs.readdirSync(source).some(name => name.toLowerCase() === 'active')) {
+                    throw new Error('Recover the interrupted asset move before checking or exporting this project.');
+                }
+                continue;
+            }
             if (entry.isSymbolicLink()) throw new Error(`Cannot export symbolic link: ${source}`);
+            const relative = path.relative(gameDirectory, source).split(path.sep).join('/');
+            assertReceiptPathAvailable(relative);
             if (entry.isDirectory()) {
                 yield* walk(source);
             } else if (entry.isFile()) {
-                const relative = path.relative(gameDirectory, source).split(path.sep).join('/');
                 if (relative === 'index.html' || relative === 'zerith.content.json' || relative.startsWith('zerith-player/')) {
                     throw new Error(`Project file conflicts with player output: ${relative}`);
                 }

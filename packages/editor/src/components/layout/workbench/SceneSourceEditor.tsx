@@ -1,7 +1,7 @@
 import type * as Monaco from 'monaco-editor';
 
 import Editor, { type OnMount } from '@monaco-editor/react';
-import { useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import { currentSceneDocument, sceneDocumentHistoryAvailable, travelSceneDocumentHistory } from '../../../services/sceneDocuments/authority';
 import { flushSceneDocument, sceneDocumentEpoch } from '../../../services/sceneDocuments/compilation';
@@ -13,6 +13,7 @@ import { useProjectStore, useScriptStore } from '../../../store/storeBootstrap';
 import { useEditorStore } from '../../../store/useEditorStore';
 import { useWorkbenchStore } from '../../../store/useWorkbenchStore';
 import { editorTheme as t } from '../../../theme/editorTheme';
+import { zerithMonacoTheme } from '../../../theme/monacoTheme';
 import { codeEditorTabHint } from './codeEditorTabHint';
 import { acquireSceneSourceCompletionContext } from './sceneSourceCompletionContext';
 import { acquireSceneSourceHistory, mapSceneSourceHistoryOffset } from './sceneSourceHistory';
@@ -20,7 +21,7 @@ import { acquireSceneSourceLanguage, sceneSourceLanguage, sourceCommandAtOffset,
 
 type SourceBinding = { editor: Monaco.editor.IStandaloneCodeEditor; monaco: typeof Monaco };
 
-export function SceneSourceEditor({ uiScale }: { uiScale: number }) {
+export function SceneSourceEditor({ hidden, surfaceReference, uiScale }: { hidden: boolean; surfaceReference: RefObject<HTMLDivElement | null>; uiScale: number }) {
     const tab = useWorkbenchStore(state => state.activeTab());
     const generation = useProjectStore(state => state.projectGeneration);
     const selectedPath = useScriptStore(state => state.selectedNodePath);
@@ -42,7 +43,7 @@ export function SceneSourceEditor({ uiScale }: { uiScale: number }) {
     }, []);
     useEffect(() => {
         const model = binding?.editor.getModel();
-        if (!binding || !model || model.isDisposed()) return;
+        if (hidden || !binding || !model || model.isDisposed()) return;
         updateSceneSourceMarkers(binding.monaco, model, document?.result);
         if (!selectedPath || !document?.result?.success || model.getValue() !== document.text) return;
         const signature = JSON.stringify(selectedPath);
@@ -56,12 +57,12 @@ export function SceneSourceEditor({ uiScale }: { uiScale: number }) {
         try { binding.editor.setSelection({ endColumn: end.column, endLineNumber: end.lineNumber, startColumn: start.column, startLineNumber: start.lineNumber }); }
         finally { revealing.current = false; }
         binding.editor.revealPositionInCenterIfOutsideViewport(start);
-    }, [binding, document, selectedPath]);
+    }, [binding, document, hidden, selectedPath]);
     if (!tab) return;
     const isolateNextEdit = () => { closeSceneDocumentHistoryGroup(tab.path); isolatedEdit.current = true; };
     const error = document?.result && !document.result.success ? formatSceneDocumentErrors(document.result) : (document?.status === 'unavailable' ? document.message : undefined);
     return (
-        <div onCutCapture={isolateNextEdit} onDropCapture={isolateNextEdit} onPasteCapture={isolateNextEdit} style={{ background: t.bg.app, display: 'grid', gridTemplateRows: error ? 'auto auto 1fr' : 'auto 1fr', height: '100%', padding: `${8 * uiScale}px` }}>
+        <div data-writer-ready={binding ? '' : undefined} hidden={hidden} inert={hidden} onCutCapture={isolateNextEdit} onDropCapture={isolateNextEdit} onPasteCapture={isolateNextEdit} ref={surfaceReference} style={{ background: t.bg.app, display: hidden ? 'none' : 'grid', gridTemplateRows: error ? 'auto auto 1fr' : 'auto 1fr', height: '100%', padding: `${8 * uiScale}px` }}>
             <div style={{ paddingBottom: `${8 * uiScale}px` }}>
                 <div role="status" style={{ color: t.text.primary }}>Source: {tab.title}{document?.status === 'pending' ? ' — Checking…' : ''}</div>
                 <small style={{ color: t.text.muted }}>{codeEditorTabHint}</small>
@@ -71,7 +72,7 @@ export function SceneSourceEditor({ uiScale }: { uiScale: number }) {
                 defaultLanguage="plaintext"
                 height="100%"
                 onChange={(value = '', event) => {
-                    if (synchronizing.current) return;
+                    if (synchronizing.current || surfaceReference.current?.hidden !== false) return;
                     if (useProjectStore.getState().projectGeneration !== generation || useWorkbenchStore.getState().activeTabId !== tab.id
                         || sceneDocumentEpoch(tab.path) !== epoch || bindingReference.current?.editor.getModel()?.getValue() !== value) return;
                     if (event.isUndoing || event.isRedoing) { historyControl.current?.(event.isUndoing ? 'undo' : 'redo'); return; }
@@ -84,7 +85,7 @@ export function SceneSourceEditor({ uiScale }: { uiScale: number }) {
                     bindingReference.current = { editor, monaco };
                     const language = acquireSceneSourceLanguage(monaco);
                     const model = editor.getModel();
-                    const ownsModel = () => model && !model.isDisposed() && editor.getModel() === model
+                    const ownsModel = () => surfaceReference.current?.hidden === false && model && !model.isDisposed() && editor.getModel() === model
                         && model.uri.toString() === monaco.Uri.parse(sceneDocumentModelPath(tab.path)).toString()
                         && useProjectStore.getState().projectGeneration === generation && sceneDocumentEpoch(tab.path) === epoch
                         && useWorkbenchStore.getState().activeTabId === tab.id;
@@ -137,9 +138,9 @@ export function SceneSourceEditor({ uiScale }: { uiScale: number }) {
                             useScriptStore.getState().setSelectedNodePath(path);
                         }
                     });
-                    disposables.current.push(language, cursor, editor.onDidPaste(() => closeSceneDocumentHistoryGroup(tab.path)),
+                    disposables.current.push(language, cursor, editor.onDidPaste(() => { if (ownsModel()) closeSceneDocumentHistoryGroup(tab.path); }),
                     editor.onDidCompositionStart(() => { if (ownsModel()) { composing.current = true; closeSceneDocumentHistoryGroup(tab.path); } }),
-                    editor.onDidCompositionEnd(() => { if (ownsModel()) { composing.current = false; closeSceneDocumentHistoryGroup(tab.path); flushSceneDocument(tab.path, 'composition'); } }),
+                    editor.onDidCompositionEnd(() => { composing.current = false; if (ownsModel()) { closeSceneDocumentHistoryGroup(tab.path); flushSceneDocument(tab.path, 'composition'); } }),
                     editor.onDidBlurEditorText(() => { if (ownsModel()) { closeSceneDocumentHistoryGroup(tab.path); flushSceneDocument(tab.path, 'blur'); } }), { dispose: () => {
                         historyControl.current = undefined;
                         closeSceneDocumentHistoryGroup(tab.path);
@@ -147,6 +148,7 @@ export function SceneSourceEditor({ uiScale }: { uiScale: number }) {
                     } });
                     setBinding({ editor, monaco });
                     disposables.current.push(editor.addAction({ id: 'zerith-save-scene-source', keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS], label: 'Save Source', run: () => {
+                        if (!ownsModel()) return;
                         const path = useWorkbenchStore.getState().activeTab()?.path;
                         if (path && isWriterScenePath(path)) return saveWriterSceneDocument(path).catch(report);
                     } }),
@@ -155,6 +157,7 @@ export function SceneSourceEditor({ uiScale }: { uiScale: number }) {
                 }) satisfies OnMount}
                 options={{ ariaLabel: `Scene source. ${codeEditorTabHint}`, automaticLayout: true, fontFamily: 'ui-monospace, monospace', insertSpaces: true, tabSize: 2, wordBasedSuggestions: 'off' }}
                 path={sceneDocumentModelPath(tab.path)}
+                theme={zerithMonacoTheme}
                 value={tab.textContent ?? tab.savedTextContent ?? ''}
             />
         </div>

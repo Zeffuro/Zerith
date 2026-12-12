@@ -10,6 +10,7 @@ import {
     resolveMissingGraphSceneCreations,
     resolveSceneComposerTargetIndex,
     summarizeSceneComposer,
+    summarizeSceneGraph,
 } from '../sceneComposerModel';
 import { formatSceneComposerPath, summarizeSceneComposerSelection } from '../sceneComposerPathModel';
 
@@ -217,6 +218,30 @@ describe('sceneComposerModel', () => {
         ]);
         expect(snapshot.graph.missingTargets).toBe(2);
         expect(snapshot.warnings).toContain('2 graph targets need attention.');
+    });
+
+    it('keeps graph paths and duplicate label resolution across selected stage prefixes', () => {
+        const nodes = [
+            { assetUrl: '/studio.png', type: 'background' },
+            {
+                body: [{ name: 'loop', type: 'label' }],
+                commands: [{ name: 'loop', type: 'label' }],
+                onFalse: [{ label: 'loop', type: 'goto' }],
+                onTrue: [{ to: 'next', type: 'jump' }],
+                options: [{ commands: [{ name: 'loop', type: 'label' }] }],
+                type: 'plugin.branch',
+            },
+            { assetUrl: '/station.png', type: 'background' },
+        ] satisfies PluginNode[];
+        const graph = summarizeSceneGraph(nodes, { knownScenes: ['next'] });
+        expect(graph.labels.map(label => label.path)).toEqual([[1, 'commands', 0], [1, 'body', 0], [1, 'options', 0, 'commands', 0]]);
+        expect(graph.gotos).toEqual([{ label: 'loop', path: [1, 'onFalse', 0], status: 'ok', targetPath: [1, 'options', 0, 'commands', 0] }]);
+        expect(graph.jumps).toEqual([{ path: [1, 'onTrue', 0], status: 'ok', targetScene: 'next' }]);
+        const first = summarizeSceneComposer(nodes, { selectedPaths: [[0]] }, graph);
+        const last = summarizeSceneComposer(nodes, { selectedPaths: [[2]] }, graph);
+        expect([first.background, last.background]).toEqual(['/studio.png', '/station.png']);
+        expect(first.graph).toBe(graph);
+        expect(last.graph).toBe(graph);
     });
 
     it('resolves selected root command indices only', () => {

@@ -16,7 +16,7 @@ import { authoredProvenance } from '../commandProvenance';
 import { stageHistoricalCheckpointSources } from '../historicalCheckpointSources';
 import { attachJointHistoricalCheckpointSources, commitJointModelRestore, prepareJointCheckpointRestore, prepareJointModelRestore } from '../jointModelRestore';
 import { snapshotNarrativePayload } from '../narrativeCheckpointPayload';
-import { packPortableRollbackSuffix, parsePortableRollbackSuffix } from '../portableRollbackSuffix';
+import { decodeStoredSaveSlot, packPortableRollbackSuffix, parsePortableRollbackSuffix } from '../portableRollbackSuffix';
 
 function frame(ordinal = 0, scene = 'A'): MaterializedRollbackFrame {
     const command = { lineId: 'same', speaker: '', text: 'Repeated text', type: 'dialogue' };
@@ -39,6 +39,10 @@ describe('bounded portable rollback suffix codec', () => {
         expect(snapshotBoundedJsonData(tail, { bytes: 4 * 1024 * 1024 }).logicalBytes).toBeLessThan(4 * 1024 * 1024);
         expect(snapshotBoundedJsonData({ ...tail, ...source }, { bytes: 8 * 1024 * 1024 }).logicalBytes).toBeGreaterThan(4 * 1024 * 1024);
         expect(parsePortableRollbackSuffix(packed)).toBeUndefined();
+        const stored = decodeStoredSaveSlot(JSON.stringify({ rollback: packed, state: { valid: true } }))!;
+        expect(stored.hasRollback).toBe(true);
+        expect(stored.readRollback()).toBeUndefined();
+        expect(stored.slot.state).toEqual({ valid: true });
     });
 
     it('combines finite node and eager control work across pooled roots and per-frame queues', () => {
@@ -63,6 +67,18 @@ describe('bounded portable rollback suffix codec', () => {
         expect(decoded.historical.frames.map(point => point.continuation.provenance!.units)).toEqual([[0], [0]]);
         expect(decoded.suffix).toEqual(packed); expect(points).toEqual(before);
         packed.frames[0].payload.state.ordinal = 99; expect(points).toEqual(before);
+        packed.sources[0].runtimeScript[0].command.type = 'plugin.opaque'; expect(points).toEqual(before);
+    });
+
+    it('keeps sources distinct when the fingerprint matches but their exact wire data differs', () => {
+        const points = [frame(1), frame(2), frame(3), frame(4)];
+        const entry = points[1].continuation.runtimeScript[0];
+        const { type, ...fields } = entry.command;
+        entry.command = { type, ...fields };
+        points[2].continuation.runtimeScript[0].command = { ...entry.command, text: 'Other text' };
+        const packed = packPortableRollbackSuffix(points)!;
+        expect(packed.frames.map(point => point.source)).toEqual([0, 1, 2, 0]);
+        expect(packed.sources.map(source => JSON.stringify(source.runtimeScript))).toEqual(points.slice(0, 3).map(point => JSON.stringify(point.continuation.runtimeScript)));
     });
 
     it('preserves exact long source names independently of truncated metadata', () => {
@@ -141,7 +157,6 @@ describe('bounded portable rollback suffix codec', () => {
         const next = original.value as typeof prototype.next;
         const observed: FlowContinuation['runtimeScript'][] = [];
         const tap = function (this: Iterator<unknown>) {
-            // eslint-disable-next-line unicorn/no-this-outside-of-class -- Forward the iterator receiver.
             const result = next.call(this);
             const value = result.value;
             if (value && typeof value === 'object' && Object.hasOwn(value, 'runtimeScript')) observed.push((value as FlowContinuation).runtimeScript);
@@ -160,6 +175,60 @@ describe('bounded portable rollback suffix codec', () => {
         for (const script of observed) script.length = 0;
         expect(packed?.sources[0].runtimeScript).toHaveLength(1);
         expect(parsed?.sources[0].runtimeScript).toHaveLength(1);
+    });
+
+    it.each(['before validation', 'during the input snapshot'])('keeps detached validation when an array hook appears %s', timing => {
+        const packed = packPortableRollbackSuffix([frame()])!;
+        const tail = packed.frames[0].continuation;
+        delete tail.provenance;
+        tail.injectedCommands = [{ type: 'plugin.observed' }];
+        const json = JSON.stringify({ rollback: packed });
+        const original = Object.getOwnPropertyDescriptor(Array.prototype, 'every')!;
+        const observed: unknown[][] = [];
+        const tap = new Proxy(Array.prototype.every, {
+            apply(target, array: unknown[], predicate: Parameters<typeof Array.prototype.every>) {
+                if ((array[0] as { type?: string } | undefined)?.type === 'plugin.observed') observed.push(array);
+                return target.apply(array, predicate);
+            },
+        });
+        const install = () => { Object.defineProperty(Array.prototype, 'every', { ...original, value: tap }); };
+        const input = timing === 'before validation' ? packed : new Proxy(packed, {
+            ownKeys(target) { install(); return Reflect.ownKeys(target); },
+        });
+        if (timing === 'before validation') install();
+        let parsed, stored;
+        try {
+            parsed = parsePortableRollbackSuffix(input)?.suffix;
+            stored = decodeStoredSaveSlot(json)?.readRollback();
+        } finally { Object.defineProperty(Array.prototype, 'every', original); }
+        expect(observed.length).toBeGreaterThan(0);
+        for (const commands of observed) commands.length = 0;
+        expect(parsed).toEqual(packed);
+        expect(stored).toEqual(packed);
+        expect(tail.injectedCommands).toEqual([{ type: 'plugin.observed' }]);
+    });
+
+    it('detaches the result when a snapshot hook restores its original binding', () => {
+        const packed = packPortableRollbackSuffix([frame()])!;
+        const original = Object.getOwnPropertyDescriptor(Object, 'defineProperty')!;
+        const defineProperty = Object.defineProperty;
+        let observed: FlowContinuation['injectedCommands'] | undefined;
+        const tap = new Proxy(defineProperty, {
+            apply(target, _receiver, fields: Parameters<typeof defineProperty>) {
+                if (fields[1] === 'injectedCommands') {
+                    observed = fields[2].value as FlowContinuation['injectedCommands'];
+                    defineProperty(Object, 'defineProperty', original);
+                }
+                return target(...fields);
+            },
+        });
+        defineProperty(Object, 'defineProperty', { ...original, value: tap });
+        let parsed;
+        try { parsed = parsePortableRollbackSuffix(packed)?.suffix; }
+        finally { defineProperty(Object, 'defineProperty', original); }
+        expect(observed).toBeDefined();
+        observed!.push({ type: 'plugin.changed' });
+        expect(parsed).toEqual(packed);
     });
 
     it('preserves opaque plugin data while refusing known eager loop hazards', () => {

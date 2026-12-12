@@ -6,6 +6,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { readPackedPackage } from './player-package-contents.mjs';
+
+test('npm pack accepts one matching package in either report format', () => {
+    const name = '@zeffuro/zerith-player';
+    const entry = { name, filename: 'player.tgz', files: [{ path: 'index.html' }] };
+    for (const report of [[entry], { [name]: entry }]) {
+        assert.deepEqual(readPackedPackage(JSON.stringify(report), name), entry);
+    }
+    for (const report of [null, [], [entry, entry], { other: entry }, { [name]: entry, other: entry },
+        { [name]: { ...entry, name: 'other' } }, [{ name }]]) {
+        assert.throws(() => readPackedPackage(JSON.stringify(report), name), /Expected one npm pack file list/);
+    }
+});
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const reportScripts = ['report-package-publication.mjs', 'report-npm-publication.mjs'];
 const requiredShellFiles = [

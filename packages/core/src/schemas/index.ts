@@ -7,6 +7,7 @@ import { MAX_VISUAL_DESCRIPTION_LENGTH } from '../types/Accessibility';
 import { MAX_DIALOGUE_CUE_OFFSET_MS, MAX_DIALOGUE_CUES } from '../types/DialoguePresentation';
 import { ownAuthoringRecord } from './authoringContainers';
 import { normalizeAuthoringScript, parseAuthoringSceneEnvelope, parseStrictBuiltInScript } from './authoringNormalization';
+import { BackgroundAssetMoveSchema } from './backgroundAssetMoveSchema';
 import {
     type ContentSchemaVersion,
     ContentSchemaVersionSchema,
@@ -16,6 +17,7 @@ import {
 import { LocalizationConfigSchema } from './localizationSchemas';
 import { ReadAnalyticsConfigSchema } from './readAnalyticsSchemas';
 
+export { BackgroundAssetMoveSchema, backgroundAssetPathKey, backgroundMoveImagePaths } from './backgroundAssetMoveSchema';
 export * from './contentMigration';
 export * from './contentVersionSchemas';
 export { parseAudiosheetDescriptor, parseSheetDescriptor, parseSpritesheetDescriptor } from './descriptorSchemas';
@@ -41,6 +43,7 @@ export const VoiceMatchingSchema = z.unknown().transform((value, context) => {
 export const GameManifestSchema = z.looseObject({
     $schema: z.string().optional(),
     author: z.string().optional(),
+    backgroundAssetMove: BackgroundAssetMoveSchema.optional(),
     characters: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
     description: z.string().optional(),
     items: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
@@ -425,11 +428,17 @@ const BuiltInCommandSchemaRegistry: Record<string, z.ZodType> = {
     weather: WeatherCommandSchema,
     while: WhileCommandSchema,
 };
+const builtInSchemaEntries = Object.entries(BuiltInCommandSchemaRegistry);
 
 type DiscriminatedOption = z.ZodObject<{ type: z.ZodLiteral<string>; } & z.ZodRawShape>;
 
 class SchemaRegistrySingleton {
     public readonly schemas: Record<string, z.ZodType>;
+    public get hasOnlyBuiltInSchemas(): boolean {
+        return Object.getOwnPropertyNames(this.schemas).length === builtInSchemaEntries.length
+            && builtInSchemaEntries.every(([type, schema]) => Object.getOwnPropertyDescriptor(this.schemas, type)?.value === schema);
+    }
+
     public get revision(): number {
         return this.schemaRevision;
     }
@@ -501,6 +510,7 @@ class SchemaRegistrySingleton {
  * Mutable command schema registry used by validation and editor introspection.
  */
 export const SchemaRegistry = new SchemaRegistrySingleton(BuiltInCommandSchemaRegistry);
+export const StockCommandSchema = SchemaRegistry.getCommandSchema();
 
 /**
  * Script-level schema built from the currently registered command schemas.

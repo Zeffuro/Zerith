@@ -4,7 +4,6 @@ import { localizationEntryKey } from '../../services/localizationRecords';
 import { decodeLocalizationExchangeId, encodeLocalizationExchangeId } from './localizationExchange';
 
 const xliffNamespace = 'urn:oasis:names:tc:xliff:document:2.0';
-// eslint-disable-next-line unicorn/prefer-https -- XML defines this exact namespace URI.
 const xmlNamespace = 'http://www.w3.org/XML/1998/namespace';
 
 export function createLocalizationXliff(document: LocalizationExchangeDocument): string {

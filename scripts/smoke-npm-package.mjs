@@ -1,6 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+
+import { readPackedPackage } from './player-package-contents.mjs';
 
 const root = process.cwd();
 const corePackageName = '@zeffuro/zerith-core';
@@ -34,8 +37,7 @@ for (const packageToPack of packagesToPack) {
         '--pack-destination',
         smokeRoot,
     ], { cwd: workspacePath });
-    const packEntries = JSON.parse(packOutput.stdout);
-    const packedFileName = packEntries[0]?.filename;
+    const { filename: packedFileName } = readPackedPackage(packOutput.stdout, packageToPack);
     if (typeof packedFileName !== 'string' || packedFileName.length === 0) {
         throw new Error(`npm pack did not return a tarball filename for ${packageToPack}.`);
     }
@@ -55,8 +57,7 @@ if (packageName === corePackageName) {
     run(process.execPath, ['smoke.mjs'], { cwd: smokeRoot });
 
     await writeCoreTypeSmoke(smokeRoot);
-    run(process.execPath, [
-        path.join(root, 'node_modules/typescript/bin/tsc'),
+    const typeCheck = [
         '--module',
         'NodeNext',
         '--moduleResolution',
@@ -67,7 +68,13 @@ if (packageName === corePackageName) {
         '--target',
         'ES2022',
         'smoke.ts',
-    ], { cwd: smokeRoot });
+    ];
+    // The lint parser still uses the previous compiler API at the workspace root.
+    const compilers = new Set([root, path.join(root, 'packages/core')].map(directory =>
+        createRequire(path.join(directory, 'package.json')).resolve('typescript/package.json')));
+    for (const manifest of compilers) {
+        run(process.execPath, [path.join(path.dirname(manifest), 'bin/tsc'), ...typeCheck], { cwd: smokeRoot });
+    }
 }
 
 if (packageName === playerPackageName) {

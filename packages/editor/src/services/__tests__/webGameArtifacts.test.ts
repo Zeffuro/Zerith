@@ -2,6 +2,7 @@
 import type { CompiledContentManifest, GameManifest } from '@zeffuro/zerith-core';
 
 import { unzipSync } from 'fflate';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportGameForBrowser } from '../browserExportGame';
 import { exportGame } from '../exportGame';
 import { browserFsAdapter } from '../fs/browserFsAdapter';
-import { prepareWebGameArtifacts } from '../webGameArtifacts';
+import { checkWebRelease, prepareWebGameArtifacts } from '../webGameArtifacts';
 import { MemoryDirectoryHandle } from './browserFsAdapter.test-utilities';
 
 const native = vi.hoisted(() => ({
@@ -43,6 +44,7 @@ vi.mock('../fs', () => ({
 
 const fixtures = ['classic-vn-starter', 'example-game'];
 const temporaryDirectories: string[] = [];
+const dialogue = (text: string, lineId?: string) => ({ lineId, speaker: '', text, type: 'dialogue' });
 
 beforeEach(() => {
     native.afterBinaryRead = undefined;
@@ -89,11 +91,79 @@ describe('shared installed and browser web exports', () => {
         expect(decode(prepared.files['scenes/opening.zerith'])).toBe(writer);
         expect(decode(prepared.files['game.json'])).toBe(manifest);
         const nativeSources = nativePrepared.nativeFiles.map(file => ({ ...file, sourcePath: file.sourcePath.replaceAll('\\', '/') }));
-        expect(nativeSources).toContainEqual({ path: 'scenes/opening.zerith', sourcePath: `${directory.replaceAll('\\', '/')}/scenes/opening.zerith` });
-        expect(nativeSources).toContainEqual({ path: 'game.json', sourcePath: `${directory.replaceAll('\\', '/')}/game.json` });
+        expect(nativeSources).toContainEqual({ path: 'scenes/opening.zerith', sha256: hashBytes(prepared.files['scenes/opening.zerith']), sourcePath: `${directory.replaceAll('\\', '/')}/scenes/opening.zerith` });
+        expect(nativeSources).toContainEqual({ path: 'game.json', sha256: hashBytes(prepared.files['game.json']), sourcePath: `${directory.replaceAll('\\', '/')}/game.json` });
+        expect(decode(nativePrepared.files['export-receipt.json'])).toBe(decode(prepared.files['export-receipt.json']));
         expect(nativePrepared.files).not.toHaveProperty('game.json');
         expect(await readFile(path.join(directory, 'game.json'), 'utf8')).toBe(manifest);
         expect(await readdir(path.join(directory, 'scenes'))).toEqual(['ending.json', 'legacy.json', 'opening.zerith']);
+    });
+
+    it('reports a missing scene and local asset before a browser or native writer runs', async () => {
+        const { directory, manifest, writer } = await mixedSourceFixture();
+        await writeFile(path.join(directory, 'scenes/opening.zerith'), writer.replace('jump ending', 'jump deleted'));
+        await rm(path.join(directory, 'assets/bg.webp'));
+        const report = await checkWebRelease(directory);
+        expect(report.findings.filter(finding => finding.severity === 'error')).toEqual([
+            { message: 'Missing project asset: assets/bg.webp', severity: 'error', source: 'scenes/opening.zerith' },
+            { message: "Scene 'opening' jumps to missing scene 'deleted'. (command path 2)", severity: 'error', source: 'scenes/opening.zerith' },
+        ]);
+        native.invoke.mockClear();
+        await expect(prepareWebGameArtifacts(directory, {}, { nativeProjectFiles: true })).rejects.toThrow('Missing project asset');
+        expect(native.invoke).not.toHaveBeenCalled();
+        await writeFile(path.join(directory, 'game.json'), JSON.stringify({ ...JSON.parse(manifest), localization: { profiles: { fr: { font: { assetUrl: 'assets/french.woff2', family: 'French' } } } } }));
+        await expect(checkWebRelease(directory)).rejects.toThrow('game.json#localization.profiles');
+    });
+
+    it('matches the CLI check for saved localization, dialogue IDs, macro and route findings', async () => {
+        const { directory } = await mixedSourceFixture();
+        const namespaces = { 'scene.intro': { changed: 'Traduit', unused: 'Inutilisé' } };
+        const sourceHashes = { 'scene.intro': { changed: `sha256-v1:${'0'.repeat(64)}` } };
+        const locales = { fr: 'locales/fr.json' };
+        const commands: Record<string, unknown>[] = [
+            dialogue('Changed', 'changed'), dialogue('No ID'), dialogue('First duplicate', 'dup'), dialogue('Second duplicate', 'dup'),
+            { label: 'unknownLabel', type: 'goto' }, { name: 'missingMacro', type: 'call' },
+        ];
+        const scenes = { intro: { commands, localeNamespace: ' scene.intro ' } };
+        await mkdir(path.join(directory, 'locales'));
+        await writeFile(path.join(directory, 'game.json'), `\uFEFF${JSON.stringify({
+            id: 'readiness-fixture', localization: { locales }, macros: 'macros.json',
+            scenes, startScene: 'intro',
+        })}`);
+        await writeFile(path.join(directory, 'locales/fr.json'), `\uFEFF${JSON.stringify({ locale: 'fr', namespaces, sourceHashes })}`);
+        await writeFile(path.join(directory, 'macros.json'), JSON.stringify({ $schema: 'zerith/macros', orphan: [{ to: 'missingScene', type: 'jump' }] }));
+        const cli = fileURLToPath(new URL('../../../../player/scripts/build-game.mjs', import.meta.url));
+        const check = () => spawnSync(process.execPath, [cli, '--game', directory, '--check'], { encoding: 'utf8' });
+        const good = check();
+        expect(good.status, good.stderr).toBe(0);
+        const report = await checkWebRelease(directory);
+        expect(JSON.parse(good.stdout)).toEqual(report);
+        expect(report.findings.filter(finding => finding.message.includes('unknownLabel'))).toHaveLength(1);
+        const { BaseCommandSchema, SchemaRegistry } = await import('@zeffuro/zerith-core/schemas');
+        SchemaRegistry.register('unrelated-editor-command', BaseCommandSchema);
+        try {
+            expect(await checkWebRelease(directory)).toEqual(report);
+        } finally {
+            delete SchemaRegistry.schemas['unrelated-editor-command'];
+        }
+        expect(report.findings.map(finding => finding.message)).toEqual(expect.arrayContaining([
+            'Dialogue has no stable line ID.', 'Duplicate dialogue line ID scene.intro:dup.',
+            "Locale 'fr' is missing scene.intro:dup.", "Locale 'fr' has unused entry scene.intro:unused.",
+            "Locale 'fr' needs review for scene.intro:changed.", "Macro 'missingMacro' is not defined in saved content.",
+            "Macro 'orphan' jumps to missing scene 'missingScene'.", "Story route coverage is incomplete from 'intro'.",
+        ]));
+        expect(report.findings.every(finding => finding.severity === 'warning')).toBe(true);
+        commands.push({ to: 'missingScene', type: 'jump' });
+        await writeFile(path.join(directory, 'game.json'), JSON.stringify({ id: 'readiness-fixture', localization: { locales }, scenes, startScene: 'intro' }));
+        const bad = check();
+        expect(bad.status).toBe(1);
+        expect(JSON.parse(bad.stdout)).toEqual(await checkWebRelease(directory));
+        expect(bad.stderr).toContain("jumps to missing scene 'missingScene'");
+        await writeFile(path.join(directory, 'game.json'), JSON.stringify({ scenes: { opening: [] } }));
+        const missingStart = check();
+        expect(missingStart.status).toBe(1);
+        expect(JSON.parse(missingStart.stdout)).toEqual(await checkWebRelease(directory));
+        expect(missingStart.stderr).toContain("Start scene 'intro' is not defined.");
     });
 
     it('uses the same inventory for automatic voices in browser, native-prepared and CLI exports', async () => {

@@ -1,6 +1,6 @@
-import { lazy, type ReactNode, Suspense } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 
-import type { ScriptViewMode, WorkbenchResourceKind } from '../../store/workbench/types';
+import type { ScriptViewMode, WorkbenchResourceKind, WorkbenchTab } from '../../store/workbench/types';
 
 import { currentSceneDocument } from '../../services/sceneDocuments/authority';
 import { flushSceneDocument } from '../../services/sceneDocuments/compilation';
@@ -43,8 +43,6 @@ export function EditorSurface() {
     const editorScale = useSettingsStore((state) => state.editorScale);
     const uiScale = resolveComponentScale(globalUiScale, editorScale);
     const activeTab = useWorkbenchStore((s) => s.activeTab());
-    const projectGeneration = useProjectStore(state => state.projectGeneration);
-    useProjectStore(state => state.sceneDocuments);
     const lastScriptView = useWorkbenchStore((s) => s.lastScriptView);
     const lastMacrosView = useWorkbenchStore((s) => s.lastMacrosView);
     const lastManifestView = useWorkbenchStore((s) => s.lastManifestView);
@@ -96,19 +94,7 @@ export function EditorSurface() {
     if (activeTab.kind === 'firstVnGuide') return <Suspense fallback={<div>Loading tutorial...</div>}><FirstVnGuide step={activeTab.tutorialStep ?? 1} tabId={activeTab.id} uiScale={uiScale} /></Suspense>;
     if (activeTab.kind === 'narrativeSource' && activeTab.narrativeSource) return <Suspense fallback={<div>Loading source snapshot...</div>}><NarrativeSourceEditor key={activeTab.id} snapshot={activeTab.narrativeSource} /></Suspense>;
     if (activeTab.kind === 'script' && isWriterScenePath(activeTab.path)) {
-        const document = currentSceneDocument(activeTab.path);
-        const valid = document?.status === 'settled' && document.result.success;
-        const toggleView = (view: ScriptViewMode) => {
-            closeSceneDocumentHistoryGroup(activeTab.path);
-            if (view === 'timeline') {
-                const settled = flushSceneDocument(activeTab.path, 'visual view');
-                setLastScriptView(settled?.status === 'settled' && settled.result.success ? view : 'json');
-            } else setLastScriptView(view);
-        };
-        return <div style={{ display: 'grid', gridTemplateRows: 'auto 1fr', height: '100%' }}>
-            <ViewToggleToolbar currentView={valid ? lastScriptView : 'json'} onToggle={toggleView} sourceLabel="Source" uiScale={uiScale} />
-            {valid && lastScriptView === 'timeline' ? <Timeline /> : <Suspense fallback={<div>Loading source editor...</div>}><SceneSourceEditor key={`${projectGeneration}:${activeTab.id}:${document?.epoch ?? 0}`} uiScale={uiScale} /></Suspense>}
-        </div>;
+        return <WriterSceneSurface tab={activeTab} uiScale={uiScale} />;
     }
 
     const kindEditorMap: Record<
@@ -243,6 +229,7 @@ function ViewToggleToolbar({ currentView, onToggle, sourceLabel = 'JSON', timeli
                 borderBottom: `1px solid ${t.border.subtle}`,
                 display: 'flex',
                 gap: `${6 * uiScale}px`,
+                minWidth: 0,
                 padding: `${6 * uiScale}px`,
             }}
         >
@@ -252,8 +239,65 @@ function ViewToggleToolbar({ currentView, onToggle, sourceLabel = 'JSON', timeli
             <button aria-pressed={currentView === 'json'} onClick={() => onToggle('json')} style={viewButton(currentView === 'json')}>
                 {sourceLabel}
             </button>
-            <span style={{ color: t.text.muted, fontSize: `${12 * uiScale}px`, marginLeft: 8 }}>Current: {currentView}</span>
+            <span style={{ color: t.text.muted, fontSize: `${12 * uiScale}px`, marginLeft: 8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Current: {currentView}
+            </span>
         </div>
     );
+}
+
+function WriterSceneSurface({ tab, uiScale }: { tab: WorkbenchTab; uiScale: number }) {
+    const projectGeneration = useProjectStore(state => state.projectGeneration);
+    useProjectStore(state => state.sceneDocuments);
+    const lastScriptView = useWorkbenchStore(state => state.lastScriptView);
+    const setLastScriptView = useWorkbenchStore(state => state.setLastScriptView);
+    const document = currentSceneDocument(tab.path);
+    const valid = document?.status === 'settled' && document.result.success;
+    const showTimeline = valid && lastScriptView === 'timeline';
+    const sourceKey = JSON.stringify([projectGeneration, tab.id, tab.path, document?.epoch ?? 0]);
+    const sourceReference = useRef<HTMLDivElement>(null);
+    const [heldSource, setHeldSource] = useState<{ key: string }>();
+    const [sourceMount, setSourceMount] = useState({ revision: 0, timeline: showTimeline });
+    if (sourceMount.timeline !== showTimeline) {
+        // A returning Writer needs a fresh model, even if the hidden editor is still retiring.
+        setSourceMount({ revision: sourceMount.revision + (showTimeline ? 0 : 1), timeline: showTimeline });
+        if (!showTimeline) setHeldSource(undefined);
+    } else if (heldSource && heldSource.key !== sourceKey) setHeldSource(undefined);
+    const retainSource = showTimeline && heldSource?.key === sourceKey;
+
+    useEffect(() => {
+        if (!retainSource) return;
+        const release = () => setHeldSource(current => current === heldSource ? undefined : current);
+        // Let the Timeline paint before disposing Monaco, even on a focused click.
+        let nextFrame = 0;
+        const firstFrame = requestAnimationFrame(() => { nextFrame = requestAnimationFrame(release); });
+        const timeout = setTimeout(release, 250);
+        return () => {
+            cancelAnimationFrame(firstFrame);
+            cancelAnimationFrame(nextFrame);
+            clearTimeout(timeout);
+        };
+    }, [heldSource, retainSource]);
+
+    const toggleView = (view: ScriptViewMode) => {
+        closeSceneDocumentHistoryGroup(tab.path);
+        if (view === 'timeline') {
+            const settled = flushSceneDocument(tab.path, 'visual view');
+            if (settled?.status === 'settled' && settled.result.success) {
+                if (!showTimeline && sourceReference.current?.hasAttribute('data-writer-ready')) setHeldSource({ key: sourceKey });
+                setLastScriptView(view);
+                return;
+            }
+            setLastScriptView('json');
+        } else setLastScriptView(view);
+    };
+
+    return <div style={{ display: 'grid', gridTemplateRows: 'auto 1fr', height: '100%' }}>
+        <ViewToggleToolbar currentView={valid ? lastScriptView : 'json'} onToggle={toggleView} sourceLabel="Source" uiScale={uiScale} />
+        {showTimeline && <Timeline />}
+        {(!showTimeline || retainSource) && <Suspense fallback={showTimeline ? undefined : <div>Loading source editor...</div>}>
+            <SceneSourceEditor hidden={showTimeline} key={`${sourceKey}:${sourceMount.revision}`} surfaceReference={sourceReference} uiScale={uiScale} />
+        </Suspense>}
+    </div>;
 }
 

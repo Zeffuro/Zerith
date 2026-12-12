@@ -32,6 +32,7 @@ export type ExplorerMenuAction =
     | 'openJson'
     | 'openSpritesheet'
     | 'openTimeline'
+    | 'previewAssetChange'
     | 'rename'
     | 'reveal';
 
@@ -99,6 +100,7 @@ export function ExplorerContextMenu({ menu, uiScale }: { menu: ExplorerContextMe
                     />
                     <ActionRow action="duplicate" disabled={menu.canDuplicate === false} itemStyle={itemStyle} label="Duplicate" menu={menu} />
                     <ActionRow action="moveAsset" disabled={!menu.canMoveAsset} itemStyle={itemStyle} label="Move Asset..." menu={menu} />
+                    {menu.canMoveAsset && <ActionRow action="previewAssetChange" itemStyle={itemStyle} label="Preview Asset Move or Rename..." menu={menu} />}
                 </>
             )}
 

@@ -66,6 +66,38 @@ it('does not apply writer selection when its requester retires during the file r
     expect(useWorkbenchStore.getState().activeTab()?.jsonSelectionPath).toBeUndefined();
 });
 
+it.each(['blur', 'visual view'])('reuses the settled stock Writer record on %s without parsing or publishing', purpose => {
+    const settled = currentSceneDocument(path);
+    expect(settled?.result?.success).toBe(true);
+    const compile = vi.spyOn(reader, 'compileSceneDocument');
+    const snapshot = useProjectStore.getState();
+    expect(flushSceneDocument(path, purpose)).toBe(settled);
+    expect(compile).not.toHaveBeenCalled();
+    expect(useProjectStore.getState()).toBe(snapshot);
+});
+
+it('settles exactly one pending draft when blur is followed by a Timeline switch', async () => {
+    const compile = vi.spyOn(reader, 'compileSceneDocument');
+    const pending = queueSceneDocumentText(path, source.replace('Original', 'New draft'));
+    const settled = flushSceneDocument(path, 'blur');
+    expect(settled).toMatchObject({ revision: pending.revision, status: 'settled', text: pending.text });
+    expect(settled?.result?.success).toBe(true);
+    expect(flushSceneDocument(path, 'visual view')).toBe(settled);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(compile).toHaveBeenCalledExactlyOnceWith(path, pending.text, pending.revision, pending.epoch);
+    expect(useScriptStore.getState().rootScript[0]).toMatchObject({ text: 'New draft' });
+});
+
+it('reparses on a Timeline switch when the settled schema revision is stale', () => {
+    const settled = currentSceneDocument(path);
+    SchemaRegistry.register('set', SchemaRegistry.schemas.set);
+    const compile = vi.spyOn(reader, 'compileSceneDocument');
+    const refreshed = flushSceneDocument(path, 'visual view');
+    expect(refreshed).not.toBe(settled);
+    expect(refreshed).toMatchObject({ schemaRevision: SchemaRegistry.revision, status: 'settled' });
+    expect(compile).toHaveBeenCalledOnce();
+});
+
 it('does not apply a writer selection after a schema callback retires its requester', async () => {
     let owns = true;
     SchemaRegistry.register(adoptionType, z.looseObject({ type: z.literal(adoptionType) }).superRefine(() => { owns = false; }));

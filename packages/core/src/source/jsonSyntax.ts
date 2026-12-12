@@ -11,7 +11,7 @@ export interface JsonValueRange {
     start: number;
 }
 
-export function indexJsonValues(text: string, start = 0, path: SourcePath = []): JsonValueRange[] {
+export function indexJsonValues(text: string, start = 0, path: SourcePath = [], onKey?: (range: JsonValueRange) => void): JsonValueRange[] {
     const ranges: JsonValueRange[] = [];
     const visit = (offset: number, currentPath: SourcePath, depth = 0): number => {
         if (depth > 128) throw new SyntaxError('JSON nesting exceeds 128 levels.');
@@ -21,9 +21,11 @@ export function indexJsonValues(text: string, start = 0, path: SourcePath = []):
             let cursor = whitespaceEnd(text, offset + 1);
             while (text[cursor] !== '}') {
                 const key = readJsonValue(text, cursor);
+                const childPath = [...currentPath, String(key.value)];
+                onKey?.({ end: key.end, path: childPath, start: cursor });
                 cursor = whitespaceEnd(text, key.end);
                 cursor = whitespaceEnd(text, cursor + 1);
-                cursor = visit(cursor, [...currentPath, String(key.value)], depth + 1);
+                cursor = visit(cursor, childPath, depth + 1);
                 cursor = whitespaceEnd(text, cursor);
                 if (text[cursor] !== ',') break;
                 cursor = whitespaceEnd(text, cursor + 1);

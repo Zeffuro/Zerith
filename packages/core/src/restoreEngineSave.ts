@@ -1,6 +1,7 @@
 import type { Engine } from './Engine';
 import type { FlowContinuation } from './managers/flowContinuation';
 import type { SaveState } from './managers/SaveManager';
+import type { PortableRollbackSuffix } from './runtime/portableRollbackSuffix';
 import type { RenderedChoice, ReproducerRender } from './runtime/reproducerRender';
 import type { BaseCommand, SystemState } from './types';
 
@@ -8,7 +9,7 @@ import { getBuiltinStoryAudioCheckpoint, type StoryAudioPrepared } from './manag
 import { isCursor } from './managers/flowContinuation';
 import { withoutMalformedHistoryVoices } from './managers/historyVoice';
 import { builtinCheckpointSupport } from './runtime/builtinCheckpointSupport';
-import { hasDiscardedRollbackHistory } from './runtime/discardedRollbackHistory';
+import { hasDiscardedRollbackHistory, markDiscardedRollbackHistory } from './runtime/discardedRollbackHistory';
 import { captureEngineRestoreOwner, isEngineRestoreRootCurrent } from './runtime/engineRestoreOwnership';
 import { stageHistoricalCheckpointSources } from './runtime/historicalCheckpointSources';
 import { attachJointHistoricalCheckpointSources, commitJointModelRestore, prepareJointModelRestore } from './runtime/jointModelRestore';
@@ -17,6 +18,7 @@ import { prepareEngineRollbackSuffix, releaseRollbackSources } from './runtime/N
 import { prepareNarrativeSaveRestore } from './runtime/narrativeModelRestore';
 import { capturedNarrativeParticipantsCurrent, captureNarrativeParticipants, captureNarrativePlaythrough } from './runtime/narrativeRestoreRegistry';
 import { parsePortableRollbackSuffix } from './runtime/portableRollbackSuffix';
+import { prepareBackgroundSaveMigration } from './runtime/prepareBackgroundSaveMigration';
 import { capturePresentationRestorers } from './runtime/presentationRestore';
 import { captureReproducerImageAssets } from './runtime/reproducerAssets';
 import { startReproducerReplay } from './runtime/reproducerReplay';
@@ -27,21 +29,17 @@ import { cloneBoundedJsonData } from './utils/boundedJsonData';
 
 const primaryLimits = { bytes: 32 * 1024 * 1024, nodes: 500_000, omitUndefined: true };
 
-export async function restoreEngineSave(engine: Engine, input: SaveState, isCurrent: () => boolean, cleanupPresentation: (owns: () => boolean, except: readonly string[]) => void, signal: AbortSignal = new AbortController().signal, reproducer?: { ownsReplay: () => boolean; renderedChoice?: RenderedChoice }): Promise<void> {
+type PreviewReplay = { ownsReplay: () => boolean; renderedChoice?: RenderedChoice; requiredHistory?: ReturnType<typeof parsePortableRollbackSuffix> };
+
+export async function restoreEngineSave(engine: Engine, input: SaveState, isCurrent: () => boolean, cleanupPresentation: (owns: () => boolean, except: readonly string[]) => void, signal: AbortSignal = new AbortController().signal, reproducer?: PreviewReplay): Promise<void> {
     const operation = captureEngineRestoreOwner(engine);
     const owner = () => !signal.aborted && isCurrent() && isEngineRestoreRootCurrent(operation);
     if (!owner()) throw new Error('This save load was cancelled by a newer operation.');
-    const { continuation, hasRollback, rollback, save } = snapshotPrimarySave(input);
+    let { continuation, hasRollback, rollback, save } = snapshotPrimarySave(input);
     if (save.saveSchemaVersion !== undefined && ![0, 1, 2, 3].includes(save.saveSchemaVersion)) throw new Error('The save version is unsupported.');
     if (!isCursor(save.index) || typeof save.sceneName !== 'string' || !engine.scenes.hasScene(save.sceneName)) throw new Error('The save scene or cursor is invalid.');
     if (!save.system || typeof save.system !== 'object' || Array.isArray(save.system)) throw new Error('The saved system state is invalid.');
     if (continuation !== undefined && save.saveSchemaVersion !== 2 && save.saveSchemaVersion !== 3) throw new Error('The save continuation is invalid.');
-    const narrative = save.saveSchemaVersion === 3 && save.narrative !== undefined ? parseNarrativeSaveState(save.narrative) : undefined;
-    const managers = { flow: engine.flow, history: engine.history, items: engine.items, scene: engine.scenes, state: engine.stateManager };
-    const handlers = captureJointFlowHandlers(managers.flow);
-    const presentation = capturePresentationRestorers(handlers.map(([, handler]) => handler));
-    if (narrative) { const unsupported = builtinCheckpointSupport(managers.flow); if (unsupported) throw new Error(unsupported); }
-    const assets = engine.assets;
     const release = engine.flow.acquireSuspension?.();
     let released = false;
     const releaseOnce = () => { if (!released) { released = true; release?.(); } };
@@ -49,6 +47,27 @@ export async function restoreEngineSave(engine: Engine, input: SaveState, isCurr
     if (signal.aborted) releaseOnce();
     let capsule: StoryAudioPrepared | undefined;
     try {
+        const history = reproducer?.requiredHistory;
+        const restoreKind = history ? 'preview handoff' : 'migrated save';
+        let requiredHistoryFrames = history?.suffix.frames.length;
+        if (!reproducer && Object.hasOwn(engine.manifest, 'backgroundAssetMove')) {
+            const candidate = { ...save, continuation, ...(rollback !== undefined && { rollback: rollback as PortableRollbackSuffix }) };
+            if (hasRollback && rollback === undefined) markDiscardedRollbackHistory(candidate);
+            const pending = prepareBackgroundSaveMigration(engine, candidate, owner, signal);
+            if (pending) {
+                save = await pending;
+                continuation = save.continuation;
+                rollback = save.rollback;
+                hasRollback = rollback !== undefined;
+                requiredHistoryFrames = save.rollback?.frames.length ?? 0;
+            }
+        }
+        const narrative = save.saveSchemaVersion === 3 && save.narrative !== undefined ? parseNarrativeSaveState(save.narrative) : undefined;
+        const managers = { flow: engine.flow, history: engine.history, items: engine.items, scene: engine.scenes, state: engine.stateManager };
+        const handlers = captureJointFlowHandlers(managers.flow);
+        const presentation = capturePresentationRestorers(handlers.map(([, handler]) => handler));
+        if (narrative) { const unsupported = builtinCheckpointSupport(managers.flow); if (unsupported) throw new Error(unsupported); }
+        const assets = engine.assets;
         const participants = jointRestoreParticipants(managers.scene, managers.flow);
         const baseline = reproducer ? { flow: participants.flow.capture(), narrative: captureNarrativeParticipants(managers), scene: participants.scene.capture() } : undefined;
         const images = reproducer ? captureReproducerImageAssets(engine, save.system, narrative?.items ?? []) : undefined;
@@ -72,15 +91,6 @@ export async function restoreEngineSave(engine: Engine, input: SaveState, isCurr
             else delete payload.system.bgm;
         }
         const prepared = await prepareNarrativeSaveRestore(managers, save.sceneName, save.index, continuation, payload, engine, capsule, primary);
-        let importHistory: ((sources: readonly object[]) => void) | undefined;
-        let suffixWarning = hasRollback ? 'Optional checkpoint history was discarded because it is invalid or unavailable.' : undefined;
-        const suffix = narrative ? parsePortableRollbackSuffix(rollback) : undefined;
-        if (suffix && narrative && rollbackMatchesPrimary(suffix.suffix, save.sceneName, continuation, payload, narrative.audio)) {
-            try {
-                importHistory = prepareEngineRollbackSuffix(engine, suffix.suffix);
-                attachJointHistoricalCheckpointSources(prepared, stageHistoricalCheckpointSources(managers.scene, managers.flow, suffix.historical));
-            } catch { importHistory = undefined; }
-        }
         const presentationAssets = savedPresentationAssets(payload.system);
         const validatePath = reproducer ? (path: string) => { requirePrecommit(); assertReproducerAssetPath(path); } : undefined;
         if (images) {
@@ -89,11 +99,25 @@ export async function restoreEngineSave(engine: Engine, input: SaveState, isCurr
         }
         if (presentationAssets.length > 0) await assets.preloadSceneAssets(presentationAssets, { strict: true, ...(validatePath && { validatePath }) });
         requirePrecommit();
-        const receipt = commitJointModelRestore(managers.scene, managers.flow, prepared);
+        let importHistory: ReturnType<typeof prepareEngineRollbackSuffix> | undefined;
+        let suffixWarning = hasRollback ? 'Optional checkpoint history was discarded because it is invalid or unavailable.' : undefined;
+        const suffix = history ?? (narrative ? parsePortableRollbackSuffix(rollback) : undefined);
+        if (suffix && narrative && rollbackMatchesPrimary(suffix.suffix, save.sceneName, continuation, payload, narrative.audio)) {
+            try {
+                importHistory = prepareEngineRollbackSuffix(engine, suffix.suffix);
+                attachJointHistoricalCheckpointSources(prepared, stageHistoricalCheckpointSources(managers.scene, managers.flow, suffix.historical, !!history));
+            } catch { importHistory = undefined; }
+        }
+        if (requiredHistoryFrames && !importHistory) throw new Error(`The ${restoreKind} rollback history could not be restored exactly.`);
+        const requiredHistory = requiredHistoryFrames === undefined ? undefined : { frames: requiredHistoryFrames, historyCurrent: importHistory?.current, restoreKind };
+        const receipt = commitJointModelRestore(managers.scene, managers.flow, prepared, requiredHistory);
         adopted = true;
         if (importHistory && receipt.historicalSources.length === suffix?.suffix.frames.length) {
-            try { importHistory(receipt.historicalSources); suffixWarning = undefined; }
-            catch { releaseRollbackSources(managers.flow, receipt.historicalSources); }
+            try { importHistory.install(receipt.historicalSources); suffixWarning = undefined; }
+            catch (error) {
+                releaseRollbackSources(managers.flow, receipt.historicalSources);
+                if (requiredHistoryFrames) throw new Error(`The ${restoreKind} rollback history could not be installed.`, { cause: error });
+            }
         } else if (receipt.historicalSources.length > 0) releaseRollbackSources(managers.flow, receipt.historicalSources);
         const currentFlow = participants.flow.capture(), currentScene = participants.scene.capture();
         const playthroughCurrent = reproducer ? captureNarrativePlaythrough(managers) : () => true;

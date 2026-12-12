@@ -16,7 +16,7 @@ import { captureDebugSourceBindings } from './debugSourceBindings';
 import { validateDebugSourceExecution } from './debugSourceValidation';
 import { createNativeDebugRunSession } from './nativeDebugRunSession';
 import { refreshStoppedPreviewLocalization } from './previewLocalization';
-import { isPreviewExecutionCurrent, preparePreviewExecution } from './previewSourceGate';
+import { isPreviewExecutionCurrent, preparePreviewExecution, startPreparedPreviewExecution } from './previewSourceGate';
 import { captureReadFields } from './readAnalyticsOwnership';
 
 export type SourceDebugSnapshot = Readonly<{
@@ -125,7 +125,7 @@ export function createSourceDebugController(engine: Engine, limits: Readonly<{ c
         const identity = captureNativeExecutionRunIdentity(flow);
         if (!identity || !host()) throw new Error('A default native preview is required.');
         const owner = () => request === sequence && host() && identity();
-        const token = preparePreviewExecution(engine, purpose, true);
+        const token = preparePreviewExecution(engine, purpose, true, 'inspect');
         if (!token || !owner()) throw new Error('Validate the current source before debugging.');
         const source = captureDebugProjectSources(engine, owner);
         if (source.status !== 'ready' || !source.verify() || !owner()) { source.dispose(); throw new Error(source.issues[0] ?? 'Project source changed.'); }
@@ -211,7 +211,7 @@ export function createSourceDebugController(engine: Engine, limits: Readonly<{ c
             const entry = mode, request = ++sequence;
             if (!entry || !current(entry) || entry.loading) return false;
             try {
-                const token = preparePreviewExecution(engine, 'debug continue', true);
+                const token = preparePreviewExecution(engine, 'debug continue', true, 'continue');
                 if (!token || request !== sequence || !current(entry)) return false;
                 const batch = captureDebugSourceBindings(engine, () => host());
                 if (!validateDebugSourceExecution(engine, batch, () => request === sequence && current(entry))) { batch.dispose(); publish('Current source cannot resume this entry. Refresh or restart from a scene entry.'); return false; }
@@ -252,6 +252,7 @@ export function createSourceDebugController(engine: Engine, limits: Readonly<{ c
                 if (!restoreIdentity) throw new Error('A default native preview is required.');
                 const prepared = prepare(request, 'debug run from checkpoint');
                 staged = prepared.source;
+                if (!isPreviewExecutionCurrent(prepared.token)) throw new Error('Continue or restart Preview before using a checkpoint.');
                 if (hasHeldEntry()) throw new Error('Continue or cancel the held entry before using a checkpoint.');
                 if (!engine.checkpoints.list().some(checkpoint => checkpoint.handle === handle)) {
                     checkpointChanged(); refreshCheckpoints();
@@ -297,6 +298,8 @@ export function createSourceDebugController(engine: Engine, limits: Readonly<{ c
             try {
                 const prepared = prepare(request, 'debug run from scene');
                 if (!prepared.source.names.includes(scene) || !targets.some(value => value.key === target)) { prepared.source.dispose(); throw new Error('Choose an exact current scene and target.'); }
+                const token = startPreparedPreviewExecution(prepared.token);
+                if (!token || !prepared.owner()) { prepared.source.dispose(); return false; }
                 close(mode, true);
                 if (!prepared.owner()) { prepared.source.dispose(); return false; }
                 entry = begin(oneShot, prepared.identity, target); entry.staging = prepared.source;
@@ -309,7 +312,7 @@ export function createSourceDebugController(engine: Engine, limits: Readonly<{ c
                 if (!owned()) return false;
                 useEngineBridgeStore.getState().setPreviewSourceFile(engine, undefined);
                 const loaded = await waitOwned(nativeJump.call(scenes as SceneManager, scene, 0, owned), entry.abort.signal);
-                if (!loaded || !owned() || !isPreviewExecutionCurrent(prepared.token)
+                if (!loaded || !owned() || !isPreviewExecutionCurrent(token)
                     || engine.currentSceneName !== scene || engine.currentIndex !== 0) return false;
                 const batch = captureDebugSourceBindings(engine, () => host());
                 if (!batch.verify() || !owned()) { batch.dispose(); throw new Error('Runtime source differs from the validated project.'); }

@@ -116,7 +116,6 @@ describe('BackgroundHandler pending-load ownership', () => {
             if (reset) h.handler.reset();
             await h.execute('B');
             if (outcome === 'reject') delayed.reject(new Error('old failure'));
-            // eslint-disable-next-line unicorn/no-useless-undefined -- The typed resolver requires a value.
             else delayed.resolve(undefined);
             await expect(old).resolves.toBeUndefined();
             expect(h.state.system.background).toBe('B');
@@ -130,7 +129,6 @@ describe('BackgroundHandler pending-load ownership', () => {
         await h.execute('initial');
         const sprite = h.layer.children[0];
         if (outcome === 'reject') h.load.mockRejectedValueOnce(new Error('current failure'));
-        // eslint-disable-next-line unicorn/no-useless-undefined -- The typed mock requires a value.
         else h.load.mockResolvedValueOnce(undefined);
         await expect(h.execute('B')).rejects.toThrow(outcome === 'reject' ? 'current failure' : 'Failed to load background texture: B');
         expect(h.layer.children).toEqual([sprite]);

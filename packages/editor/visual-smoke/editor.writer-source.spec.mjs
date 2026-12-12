@@ -59,6 +59,7 @@ async function sourceMonaco(page, operation, argument) {
         const model = editor?.getModel();
         if (!model) throw new Error('Source Monaco model is missing.');
         if (operation === 'cursor') { editor.setPosition(model.getPositionAt(argument)); return; }
+        if (operation === 'value') return model.getValue();
         return { language: model.getLanguageId(), markers: monaco.editor.getModelMarkers({ owner: 'zerith-scene-source', resource: model.uri }).map(marker => ({ line: marker.startLineNumber, message: marker.message })),
             selectionStart: model.getOffsetAt(editor.getSelection().getStartPosition()) };
     }, { argument, operation });
@@ -72,6 +73,45 @@ test.describe('writer source documents', () => {
         await setup(page);
     });
     test.afterEach(async ({ page }) => { expect(page.__writerErrors).toEqual([]); });
+
+    test('hides the Writer during the Timeline handoff and disposes it after rows mount', async ({ page }) => {
+        const root = await project(page);
+        const writer = page.locator('[data-writer-ready]');
+        await expect(writer).toBeVisible();
+        await page.evaluate(() => {
+            const source = document.querySelector('[data-writer-ready]');
+            const observer = new MutationObserver(() => {
+                if (!document.querySelector('[aria-label="Command Timeline"] [data-node-path]')) return;
+                document.documentElement.dataset.writerHandoff = JSON.stringify([source.isConnected, source.hidden, source.inert]);
+                observer.disconnect();
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+        });
+        await page.getByRole('button', { exact: true, name: 'Timeline' }).click();
+        await expect(page.locator('html')).toHaveAttribute('data-writer-handoff', '[true,true,true]');
+        await expect(writer).toHaveCount(0);
+        await openSource(page, root);
+        await expect(writer).toBeVisible();
+        expect(await currentText(page)).toBe(source);
+
+        await page.evaluate(async () => {
+            const resource = performance.getEntriesByType('resource').find(entry => /\/monaco-editor\.js(?:\?|$)/u.test(entry.name));
+            const monaco = await import(resource.name);
+            const oldModel = monaco.editor.getEditors().find(editor => editor.getModel()?.uri.scheme === 'zerith-source').getModel();
+            const observer = new MutationObserver(() => {
+                if (!document.querySelector('[data-writer-ready][hidden][inert]')) return;
+                observer.disconnect();
+                oldModel.setValue('scene hidden\n: "Late input"\n');
+                const sourceButton = [...document.querySelectorAll('button')].find(button => button.textContent === 'Source');
+                sourceButton.click();
+            });
+            observer.observe(document.body, { attributes: true, attributeFilter: ['hidden'], subtree: true });
+        });
+        await page.getByRole('button', { exact: true, name: 'Timeline' }).click();
+        await expect(writer).toBeVisible();
+        expect(await currentText(page)).toBe(source);
+        expect(await sourceMonaco(page, 'value')).toBe(source);
+    });
 
     test('edits toggle and option structure through inspectors with exact source undo and reopen', async ({ page }) => {
         const root = await project(page);

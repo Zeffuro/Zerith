@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 const files = vi.hoisted(() => ({ read: vi.fn<(path: string) => Promise<string>>() }));
 vi.mock('../fs', async importOriginal => ({ ...await importOriginal<typeof import('../fs')>(), fsReadTextFile: files.read }));
+vi.mock('../previewContinuity', () => ({ capturePreviewContinuation: vi.fn() }));
 vi.mock('@zeffuro/zerith-core', () => ({ deepClone: structuredClone, WEATHER_PRESET_DEFAULTS: {} }));
 
 import { SchemaRegistry } from '@zeffuro/zerith-core/schemas';

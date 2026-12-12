@@ -1,6 +1,6 @@
 import type { DragEvent } from 'react';
 
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import type { ScriptPath } from '../../../utils/scriptPathUtilities';
 import type { DropIndicator } from './types';
@@ -16,7 +16,7 @@ export function useTimelineDragDrop() {
     const dragSourcesReference = useRef<ScriptPath[] | undefined>(undefined);
     const [dropIndicator, setDropIndicator] = useState<DropIndicator>();
 
-    const handleNodeDragStart = (event: DragEvent, nodePath: ScriptPath) => {
+    const handleNodeDragStart = useCallback((event: DragEvent, nodePath: ScriptPath) => {
         const selected = useEditorStore.getState().selectedNodePaths;
         const selectedRoot = selected.filter((path) => isRootPath(path));
         const draggedIsSelectedRoot = isRootPath(nodePath) && selectedRoot.some((p) => p[0] === nodePath[0]);
@@ -35,16 +35,18 @@ export function useTimelineDragDrop() {
         dragSourceReference.current = nodePath;
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/plain', nodePath.join('.'));
-    };
+    }, []);
 
-    const handleNodeDragOver = (event: DragEvent, arrayPath: ScriptPath, index: number) => {
+    const handleNodeDragOver = useCallback((event: DragEvent, arrayPath: ScriptPath, index: number) => {
         event.preventDefault();
         event.stopPropagation();
         event.dataTransfer.dropEffect = 'move';
-        setDropIndicator({ arrayPath, index });
-    };
+        setDropIndicator(previous => previous?.index === index && sameArrayPath(previous.arrayPath, arrayPath)
+            ? previous
+            : { arrayPath, index });
+    }, []);
 
-    const handleNodeDrop = (event: DragEvent, arrayPath: ScriptPath, index: number) => {
+    const handleNodeDrop = useCallback((event: DragEvent, arrayPath: ScriptPath, index: number) => {
         event.preventDefault();
         event.stopPropagation();
 
@@ -56,13 +58,13 @@ export function useTimelineDragDrop() {
 
         executeTimelineDropAction({ arrayPath, index, source, sources });
         setDropIndicator(undefined);
-    };
+    }, []);
 
-    const handleDragEnd = () => {
+    const handleDragEnd = useCallback(() => {
         dragSourceReference.current = undefined;
         dragSourcesReference.current = undefined;
         setDropIndicator(undefined);
-    };
+    }, []);
 
     return {
         dropIndicator,

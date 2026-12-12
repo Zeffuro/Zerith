@@ -478,13 +478,20 @@ test.describe('editor visual smoke', () => {
         await callVisualSmokeHarness(page, 'selectDockPanel', 'console');
         const consolePanel = page.locator('[data-console-panel="true"]');
         await expect(consolePanel).toBeVisible();
-        await expect(consolePanel).toContainText('Project validation: clean');
+        await expect(consolePanel).toContainText('Project validation: issues found');
+        await expect(consolePanel).toContainText('Story routes from “intro” · 0 of 2 choices reached · coverage incomplete');
         await expect(consolePanel).toContainText('Scenes: 3; graph issues: 0');
         await expect(consolePanel).toContainText('Localization: 19 references; missing: 0');
     });
 
     test('covers command palette migration reporting with a real project open', async ({ page }) => {
         const files = await readProjectFixture('games/classic-vn-starter');
+        for (const scene of ['chapter_one', 'ending', 'intro']) {
+            const file = `scenes/${scene}.json`;
+            const content = JSON.parse(files[file]);
+            content.schemaVersion = 1;
+            files[file] = JSON.stringify(content);
+        }
         await callVisualSmokeHarness(page, 'openProjectFixture', {
             entryPath: 'scenes/intro.json',
             files,
@@ -643,7 +650,7 @@ test.describe('editor visual smoke', () => {
         await page.getByPlaceholder('Filter validation rows...').fill('Missing en text: scene.intro:intro.opening.001');
         await expect(page.getByText('Missing en text: scene.intro:intro.opening.001')).toBeVisible();
         await expect(page.getByRole('button', { name: 'Source' })).toBeVisible();
-        await page.getByRole('button', { name: 'Locale' }).click();
+        await page.getByRole('button', { exact: true, name: 'Locale' }).click();
 
         await expect(page.getByText('Localization').first()).toBeVisible();
         await expect(page.getByLabel('Localization row status filter')).toHaveValue('missing');
@@ -723,7 +730,7 @@ test.describe('editor visual smoke', () => {
         await expect(page.getByText('1 result(s)')).toBeVisible();
         await expect(page.getByText('Replaceable hits: 1')).toBeVisible();
 
-        await page.getByRole('button', { name: /Every classic visual novel/u }).click();
+        await page.getByRole('button', { name: /SCENE - Scene: intro Every classic visual novel/u }).click();
         await expect(page.getByText('Scene Composer')).toBeVisible();
         await expect(page.getByText('At command 6 of 17')).toBeVisible();
         await expect(page.getByRole('button', { name: 'Reveal in JSON' })).toBeVisible();
@@ -772,7 +779,7 @@ test.describe('editor visual smoke', () => {
         await callVisualSmokeHarness(page, 'playPreviewFrom', 5);
         await callVisualSmokeHarness(page, 'selectDockPanel', 'runtime_monitor');
 
-        const playbackSection = page.locator('section').filter({ hasText: 'Playback' }).first();
+        const playbackSection = page.locator('section').filter({ has: page.getByText('Playback', { exact: true }) });
         await expect(playbackSection).toBeVisible();
         await expect(playbackSection).toContainText('preview @ 6/17');
         await expect(playbackSection).toContainText('aria: Every classic visual novel starts with a room, a choice, and a promise.');

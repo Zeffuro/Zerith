@@ -195,12 +195,12 @@ describe('exact pending source drafts', () => {
         expect(currentSceneDocument(path)).toMatchObject({ message: 'Refinement failed', status: 'unavailable' });
     });
 
-    it('execution flush revalidates mutable refinement state even without schema revision changes', () => {
+    it.each(['preview', 'blur', 'visual view'])('%s flush revalidates mutable refinement state even without schema revision changes', purpose => {
         let enabled = true;
         SchemaRegistry.register(type, z.looseObject({ type: z.literal(type) }).refine(() => enabled));
         open();
         enabled = false;
-        expect(flushSceneDocument(path, 'preview')?.result?.success).toBe(false);
+        expect(flushSceneDocument(path, purpose)?.result?.success).toBe(false);
     });
 
     it('refuses a captured settled transaction after rename-away/back without recompiling', () => {

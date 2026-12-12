@@ -61,10 +61,10 @@ export class OwnedFlowState {
         try { ownedEntryRecord(entry, catalog); return entry; } catch { return; }
     }
 
-    materialize(handle: OwnedVersion, catalog: OwnedContentCatalog): FlowContinuation {
+    materialize(handle: OwnedVersion, catalog: OwnedContentCatalog, exportBatch?: object): FlowContinuation {
         const pool = this.#pool;
         if (!pool || this.#catalog !== catalog) throw new Error('Owned checkpoint session changed.');
-        const result = pool.materialize(handle);
+        const result = pool.materialize(handle, exportBatch);
         if (this.#pool !== pool || this.#catalog !== catalog) throw new Error('Owned checkpoint session changed.');
         return result;
     }

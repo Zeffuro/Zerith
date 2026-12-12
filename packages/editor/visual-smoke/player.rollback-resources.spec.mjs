@@ -330,13 +330,17 @@ test('failed staged-language Load then Resume retains the previous active resour
     await advance(page, 'Tail en'); expect((await resourceState(page)).font).toBe(font);
 });
 
-test('native quota omits only optional history and keeps a real8k primary loadable', async ({ page }) => {
+test('native quota keeps an 8,000-command primary loadable when the compression retry is rejected', async ({ page }) => {
     test.setTimeout(120_000);
     await page.addInitScript(() => {
         const native = Storage.prototype.setItem, probe = { attempts: [], expectedPrimary: undefined };
         globalThis.quotaWrites = probe;
         Storage.prototype.setItem = function (key, value) {
             if (!String(key).endsWith('zerith_save_1')) return Reflect.apply(native, this, [key, value]);
+            if (value.startsWith('zerith:zlib:1:')) {
+                probe.attempts.push({ accepted: false, compressed: true, error: 'QuotaExceededError' });
+                throw new DOMException('Compressed slot rejected for the primary fallback test.', 'QuotaExceededError');
+            }
             const data = JSON.parse(value), primary = { ...data }; delete primary.rollback;
             const attempt = { bytes: new Blob([value]).size, frames: data.rollback?.frames.length ?? 0,
                 hasHistory: Object.hasOwn(data, 'rollback'), primaryMatches: probe.expectedPrimary === undefined || value === probe.expectedPrimary };
@@ -354,9 +358,10 @@ test('native quota omits only optional history and keeps a real8k primary loadab
     await expect(shell(page).getByRole('status')).toHaveText('Saved to slot 1. Earlier moments omitted because save storage is full.');
     const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), storageKey(1));
     const attempts = await page.evaluate(() => globalThis.quotaWrites.attempts);
-    expect(attempts).toHaveLength(2);
+    expect(attempts).toHaveLength(3);
     expect(attempts[0]).toMatchObject({ accepted: false, error: 'QuotaExceededError', frames: 16, hasHistory: true, nativeException: true });
-    expect(attempts[1]).toMatchObject({ accepted: true, frames: 0, hasHistory: false, primaryMatches: true });
+    expect(attempts[1]).toEqual({ accepted: false, compressed: true, error: 'QuotaExceededError' });
+    expect(attempts[2]).toMatchObject({ accepted: true, frames: 0, hasHistory: false, primaryMatches: true });
     expect(saved.saveSchemaVersion).toBe(3); expect(saved.rollback).toBeUndefined(); expect(saved.narrative.version).toBe(1);
     expect(saved.continuation.runtimeScript).toHaveLength(8000); expect(saved.continuation.replay.command.lineId).toBe('line-32');
     expect(saved.system.history).toHaveLength(33);

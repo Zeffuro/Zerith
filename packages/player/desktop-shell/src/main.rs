@@ -7,7 +7,6 @@ mod archive_bounds;
 mod window_state;
 
 use archive::GameArchive;
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use window_state::{desktop_get_window_state, desktop_set_fullscreen, Preferences};
@@ -49,8 +48,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "width": metadata.width, "height": metadata.height,
             });
             let script = format!("Object.defineProperty(window, '__ZERITH_DESKTOP__', {{ value: Object.freeze({injected}), writable: false, configurable: false }})");
-            let mut profile_id = [0u8; 16];
-            profile_id.copy_from_slice(&Sha256::digest(metadata.game_id.as_bytes())[..16]);
             let url = if cfg!(windows) { "http://game.localhost/" } else { "game://localhost/" };
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
                 .title(&metadata.title)
@@ -60,11 +57,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .visible(false)
                 .disable_drag_drop_handler()
                 .data_directory(data.join("webview"))
-                .data_store_identifier(profile_id)
                 .initialization_script(script)
                 .on_navigation(trusted_url)
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .on_download(|_, _| false);
+            // WebView2 saves use the default profile in each game's data directory.
+            #[cfg(target_vendor = "apple")]
+            {
+                use sha2::{Digest, Sha256};
+                let mut profile_id = [0u8; 16];
+                profile_id.copy_from_slice(&Sha256::digest(metadata.game_id.as_bytes())[..16]);
+                builder = builder.profile_identifier(profile_id);
+            }
             if saved.x.is_none() { builder = builder.center(); }
             let window = builder.build()?;
             if let (Some(x), Some(y)) = (saved.x, saved.y) {

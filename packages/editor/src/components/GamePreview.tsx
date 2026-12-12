@@ -10,18 +10,58 @@ import { usePlaytestPlayback } from '../hooks/usePlaytestPlayback';
 import { usePlaytestRunning } from '../hooks/usePlaytestRunning';
 import { resolvePreviewLocaleBundle } from '../services/localizationPreview';
 import { getPreviewSourceGate, subscribePreviewSourceGate } from '../services/previewSourceGate';
+import { openWriterSceneDocument } from '../services/sceneDocuments/open';
 import { useProjectStore } from '../store/storeBootstrap';
 import { useConsoleStore } from '../store/useConsoleStore';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { editorTheme as t } from '../theme/editorTheme';
 import { createGamePreviewAccessibilityAttributes, GAME_PREVIEW_STAGE_ID } from './gamePreviewAccessibility';
+import { DOCK_PANELS } from './layout/dock/dockPanelIds';
 import { StagePlacementOverlay } from './StagePlacementOverlay';
 
 export function GamePreview({ script, toolsHost }: { script: Script; toolsHost?: HTMLDivElement }) {
     const { errors } = useSyncExternalStore(subscribePreviewSourceGate, getPreviewSourceGate);
     if (errors.length > 0) return <div id={GAME_PREVIEW_STAGE_ID} role="alert" style={{ color: t.accent.red, padding: 12, whiteSpace: 'pre-wrap' }} tabIndex={-1}>Fix scene source before previewing.{'\n'}{errors.join('\n')}</div>;
     return <ReadyGamePreview script={script} toolsHost={toolsHost} />;
+}
+
+function PreviewSourceNotice({ gate }: { gate: ReturnType<typeof getPreviewSourceGate> }) {
+    const sourceFile = gate.sourceFile;
+    const sourceName = sourceFile?.split(/[\\/]/u).at(-1) ?? 'scene source';
+    const openSource = async () => {
+        if (!sourceFile) return;
+        const generation = useProjectStore.getState().projectGeneration;
+        const owns = () => useProjectStore.getState().projectGeneration === generation && getPreviewSourceGate().sourceFile === sourceFile;
+        const workbench = useWorkbenchStore.getState();
+        const alreadyOpen = workbench.activeTab()?.path === sourceFile && useProjectStore.getState().activeFile === sourceFile;
+        if (alreadyOpen && owns()) workbench.setLastScriptView('json');
+        if ((alreadyOpen || await openWriterSceneDocument(sourceFile, 'json', owns)) && owns()) {
+            globalThis.dispatchEvent(new CustomEvent('zerith:dock-select', { detail: DOCK_PANELS.editor }));
+        }
+    };
+    let message = 'Scene source checked. Play Preview to start.';
+    if (gate.pending) message = 'Checking scene source… Preview paused.';
+    else if (gate.transferring) message = 'Restoring Preview…';
+    else if (gate.transferReady) message = 'Scene saved. Resume Preview to keep your place.';
+    else if (gate.restartReason) {
+        const reason = gate.restartReason === 'source-changed' ? `${sourceName} changed.` : `Preview could not keep its story position while checking ${sourceName}.`;
+        message = `${reason} ${gate.waitingForRuntime ? 'Preparing Preview…' : 'Play Preview to start again.'}`;
+    }
+    else if (gate.canResume) message = 'Scene source checked. Resume to continue.';
+    else if (gate.waitingForRuntime) message = 'Preparing Preview…';
+
+    return (
+        <div style={{ background: 'rgba(0,0,0,0.85)', color: t.text.primary, left: 0, padding: 8, position: 'absolute', top: 0 }}>
+            <div aria-atomic="true" role="status">{message}</div>
+            {!gate.pending && gate.restartReason && sourceFile && (
+                <button className="toolbar-btn" onClick={() => { void openSource().catch(error => console.error('Could not open changed scene source:', error)); }} type="button">
+                    Open changed source
+                </button>
+            )}
+        </div>
+    );
 }
 
 function ReadyGamePreview({ script, toolsHost }: { script: Script; toolsHost?: HTMLDivElement }) {
@@ -35,10 +75,10 @@ function ReadyGamePreview({ script, toolsHost }: { script: Script; toolsHost?: H
         locales,
         macros,
         manifest,
+        previewRevision,
         projectPath,
         scenePaths,
         scenes,
-        treeRevision,
     } = useProjectStore();
     const isMuted = useSettingsStore((state) => state.isMuted);
     // Triggers
@@ -112,11 +152,11 @@ function ReadyGamePreview({ script, toolsHost }: { script: Script; toolsHost?: H
         localizationReloadKey,
         manifest,
         playbackRequestIdReference,
+        previewRevision,
         projectDataReference,
         projectPath,
         scriptReference,
         setPreviewLogCaptureEnabled,
-        treeRevision,
     });
 
     useEngineMute({ engineReferenceRef: engineReference, isMuted });
@@ -158,14 +198,10 @@ function ReadyGamePreview({ script, toolsHost }: { script: Script; toolsHost?: H
                 width: '100%',
             }}
         >
-            <canvas {...previewAccessibility.canvas} key={canvasKey} ref={canvasReference} />
+            <canvas {...previewAccessibility.canvas} key={canvasKey} ref={canvasReference} style={sourceGate.transferring ? { visibility: 'hidden' } : undefined} />
             {!sourceGate.blocked && <StagePlacementOverlay canvas={canvasReference} container={containerReference} onActiveChange={setIsPlacing} tools={toolsHost} />}
-            {sourceGate.blocked && (
-                <div role="status" style={{ background: 'rgba(0,0,0,0.75)', color: t.text.muted, left: 0, padding: 8, position: 'absolute', top: 0 }}>
-                    {sourceGate.pending ? 'Checking scene source… Preview paused.' : 'Scene source checked. Resume to continue.'}
-                </div>
-            )}
-            {!isFocused && isStarted && !isPlacing && (
+            {sourceGate.blocked && <PreviewSourceNotice gate={sourceGate} />}
+            {!sourceGate.blocked && !isFocused && isStarted && !isPlacing && (
                 <div
                     {...previewAccessibility.focusHint}
                     style={{

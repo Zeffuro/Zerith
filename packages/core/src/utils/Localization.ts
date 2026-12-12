@@ -8,6 +8,8 @@ import type {
     TextLocalizationReference,
 } from '../types';
 
+export * from '../runtime/localeFonts';
+
 export interface CollectDialogueLocalizationOptions {
     namespace?: string;
 }
@@ -171,6 +173,6 @@ function visitNestedCommands(
     visitCommands(commands, path, visitor);
 }
 
-export * from '../runtime/localeFonts';
-
 export * from '../runtime/presentationLocalization';
+
+export { localizationSourceHash, recognizedLocalizationSourceHash } from './localizationSourceHash';

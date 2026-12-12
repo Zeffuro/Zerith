@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from "vite";
 
@@ -8,6 +8,7 @@ import editorPackage from "./package.json" with { type: "json" };
 const host = process.env.TAURI_DEV_HOST;
 const editorBase = process.env.ZERITH_EDITOR_BASE;
 const editorOutDirectory = process.env.ZERITH_EDITOR_OUT_DIR;
+const playerVersion = (JSON.parse(readFileSync(new URL('../player/package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
@@ -48,6 +49,7 @@ export default defineConfig(() => ({
   clearScreen: false,
   define: {
     __ZERITH_EDITOR_VERSION__: JSON.stringify(editorPackage.version),
+    __ZERITH_PLAYER_VERSION__: JSON.stringify(playerVersion),
   },
 
   plugins: [

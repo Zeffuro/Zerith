@@ -13,8 +13,9 @@ import { SchemaRegistry } from '../../schemas';
 import { unknownProvenance } from '../commandProvenance';
 import { OwnedContinuationCheckpoints } from '../ownedCheckpointPool';
 import { OwnedContentCatalog } from '../ownedContent';
-import { admitOwnedContinuation, queueForOwnedContinuation } from '../ownedContinuation';
+import { admitLiveOwnedContinuation, admitOwnedContinuation, createOwnedCheckpointExport, queueForOwnedContinuation } from '../ownedContinuation';
 import { OwnedCommandQueue } from '../ownedQueue';
+import { captureOwnedScene, createOwnedRootLayout, readOwnedScene } from '../ownedSceneLayout';
 
 const line = (text: string): BaseCommand => ({ lineId: 'shared', speaker: '', text, type: 'dialogue' });
 async function runtime(sceneInput?: Record<string, BaseCommand[]>, macroInput?: Record<string, BaseCommand[]>) {
@@ -152,6 +153,40 @@ describe('owned continuation-only checkpoint prerequisites', () => {
         const opaque = await runtime({ A: [line('held'), { commands: [{ arbitrary: 'payload' }], type: 'plugin.opaque' }] }, {});
         const saved = opaque.pool.materialize(opaque.pool.capture(opaque.admission));
         expect(saved.runtimeScript[1].command.commands).toEqual([{ arbitrary: 'payload' }]);
+    });
+
+    it('reuses live export layout proofs while charging every frame and detaching its result', () => {
+        const catalog = new OwnedContentCatalog({ A: [line('first'), { ...line('long'), padding: Array.from({ length: 60_000 }, () => 0) }] });
+        const scene = captureOwnedScene(createOwnedRootLayout(catalog, 'A'), 1);
+        const pool = new OwnedContinuationCheckpoints(catalog);
+        const queue = new OwnedCommandQueue(catalog);
+        const capture = () => pool.capture(admitLiveOwnedContinuation(scene, queue, readOwnedScene(scene).layout.entries[0], 1));
+        const batch = createOwnedCheckpointExport(), first = capture();
+        const baseline = pool.materialize(first);
+        const materialized = pool.materialize(first, batch);
+        expect(materialized).toEqual(baseline);
+        expect(materialized.provenance?.replay?.origin.kind).toBe('authored');
+        materialized.runtimeScript[0].command.text = 'local edit';
+        expect(pool.materialize(first, batch)).toEqual(baseline);
+
+        const nativeSome = Object.getOwnPropertyDescriptor(Array.prototype, 'some')!.value as typeof Array.prototype.some;
+        const alteredSome = vi.spyOn(Array.prototype, 'some').mockImplementation(function (this: unknown[], callback, thisArgument: unknown) {
+            return this.includes('originalIndex') || nativeSome.call(this, callback, thisArgument);
+        });
+        try {
+            expect(() => pool.materialize(first)).toThrow(/no longer validates/);
+            expect(() => pool.materialize(first, batch)).toThrow(/no longer validates/);
+        } finally { alteredSome.mockRestore(); }
+
+        queue.prepend([{ command: { ...line('tail'), padding: Array.from({ length: 145_000 }, () => 0) }, dependencies: [], provenance: unknownProvenance('test') }]);
+        const oversizedTail = capture();
+        expect(() => pool.materialize(oversizedTail, batch)).toThrow(/no longer validates/);
+        expect(() => pool.materialize(oversizedTail)).toThrow(/no longer validates/);
+
+        const schema = SchemaRegistry.get('dialogue')!;
+        SchemaRegistry.register('dialogue', schema.refine(() => false));
+        try { expect(() => pool.materialize(first, batch)).toThrow(/no longer validates/); }
+        finally { SchemaRegistry.register('dialogue', schema); }
     });
 
     it('does no schema calls or chapter serialization during capture but revalidates changed refinement closures before materialization', async () => {

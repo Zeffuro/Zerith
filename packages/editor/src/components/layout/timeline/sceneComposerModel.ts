@@ -128,6 +128,7 @@ const DEFAULT_TOTALS: SceneComposerTotals = {
     voice: 0,
     weather: 0,
 };
+const GRAPH_CHILD_KEYS = ['commands', 'onFalse', 'onTrue', 'body'] as const;
 
 export function resolveGraphLabelInsertIndex(path: ScriptPath, totalCommands: number): number {
     const rootIndex = path[0];
@@ -235,13 +236,13 @@ export function resolveSceneComposerTargetIndex(
 export function summarizeSceneComposer(
     nodes: PluginNode[],
     options: SceneComposerOptions = {},
+    graph = summarizeSceneGraph(nodes, options),
 ): SceneComposerSnapshot {
     const selectedPaths = options.selectedPaths ?? [];
     const targetIndex = resolveSceneComposerTargetIndex(selectedPaths, nodes.length);
     const coveredCommands = targetIndex === undefined ? nodes.length : targetIndex + 1;
-    const visitedNodes = nodes.slice(0, coveredCommands);
     const macros = new Map((options.macros ?? []).map((macro) => [macro.name, macro.commands]));
-    const graph = summarizeSceneGraph(nodes, options);
+    const activeMacros = new Set<string>();
     const selection = summarizeSceneComposerSelection(selectedPaths, nodes.length);
 
     const totals: SceneComposerTotals = { ...DEFAULT_TOTALS };
@@ -260,7 +261,7 @@ export function summarizeSceneComposer(
         }
     };
 
-    const applyNode = (node: PluginNode, activeMacros: Set<string>) => {
+    const applyNode = (node: PluginNode) => {
         switch (node.type) {
             case 'background': {
                 totals.backgrounds += 1;
@@ -297,7 +298,7 @@ export function summarizeSceneComposer(
 
                 activeMacros.add(name);
                 for (const macroNode of macroCommands) {
-                    applyNode(macroNode, activeMacros);
+                    applyNode(macroNode);
                 }
                 activeMacros.delete(name);
                 break;
@@ -403,9 +404,8 @@ export function summarizeSceneComposer(
         }
     };
 
-    for (const node of visitedNodes) {
-        applyNode(node, new Set<string>());
-    }
+    const prefixLength = Math.trunc(coveredCommands);
+    for (let index = 0; index < prefixLength; index++) applyNode(nodes[index]);
 
     return {
         background,
@@ -425,6 +425,73 @@ export function summarizeSceneComposer(
             totals,
         }),
         weather: [...weather.values()].toSorted((left, right) => left.id.localeCompare(right.id)),
+    };
+}
+
+export function summarizeSceneGraph(nodes: PluginNode[], options: Omit<SceneComposerOptions, 'selectedPaths'>): SceneComposerGraphSummary {
+    const calls: SceneComposerGraphMacroCall[] = [];
+    const labels: SceneComposerGraphLabel[] = [];
+    const gotos: SceneComposerGraphGoto[] = [];
+    const jumps: SceneComposerGraphJump[] = [];
+    const knownSceneSet = options.knownScenes ? new Set(options.knownScenes) : undefined;
+    const knownMacroSet = options.macros ? new Set(options.macros.map((macro) => macro.name)) : undefined;
+
+    visitGraphNodes(nodes, [], (node, path) => {
+        if (node.type === 'call') {
+            const macroName = readString(node, 'name');
+            calls.push({
+                macroName,
+                path: [...path],
+                status: resolveMacroTargetStatus(macroName, knownMacroSet),
+            });
+            return;
+        }
+
+        if (node.type === 'label') {
+            const name = readString(node, 'name');
+            if (name) labels.push({ name, path: [...path] });
+            return;
+        }
+
+        if (node.type === 'goto') {
+            gotos.push({
+                label: readString(node, 'label'),
+                path: [...path],
+                status: 'unknown',
+            });
+            return;
+        }
+
+        if (node.type === 'jump') {
+            const targetScene = readString(node, 'to');
+            jumps.push({
+                path: [...path],
+                status: resolveSceneTargetStatus(targetScene, knownSceneSet),
+                targetScene,
+            });
+        }
+    });
+
+    const labelPaths = new Map(labels.map((label) => [label.name, label.path]));
+    const labelSet = new Set(labelPaths.keys());
+    const resolvedGotos = gotos.map((goto) => ({
+        ...goto,
+        status: resolveLabelTargetStatus(goto.label, labelSet),
+        ...(labelPaths.has(goto.label) ? { targetPath: labelPaths.get(goto.label) } : {}),
+    }));
+    const missingTargets = [
+        ...calls.map((call) => call.status),
+        ...resolvedGotos.map((goto) => goto.status),
+        ...jumps.map((jump) => jump.status),
+    ].filter((status) => status === 'missing').length;
+
+    return {
+        calls,
+        currentSceneName: options.sceneName,
+        gotos: resolvedGotos,
+        jumps,
+        labels,
+        missingTargets,
     };
 }
 
@@ -564,106 +631,35 @@ function resolveSceneTargetStatus(
     return knownSceneSet.has(targetScene) ? 'ok' : 'missing';
 }
 
-function summarizeSceneGraph(nodes: PluginNode[], options: SceneComposerOptions): SceneComposerGraphSummary {
-    const calls: SceneComposerGraphMacroCall[] = [];
-    const labels: SceneComposerGraphLabel[] = [];
-    const gotos: SceneComposerGraphGoto[] = [];
-    const jumps: SceneComposerGraphJump[] = [];
-    const knownSceneSet = options.knownScenes ? new Set(options.knownScenes) : undefined;
-    const knownMacroSet = options.macros ? new Set(options.macros.map((macro) => macro.name)) : undefined;
-
-    visitGraphNodes(nodes, [], (node, path) => {
-        if (node.type === 'call') {
-            const macroName = readString(node, 'name');
-            calls.push({
-                macroName,
-                path,
-                status: resolveMacroTargetStatus(macroName, knownMacroSet),
-            });
-            return;
-        }
-
-        if (node.type === 'label') {
-            const name = readString(node, 'name');
-            if (name) labels.push({ name, path });
-            return;
-        }
-
-        if (node.type === 'goto') {
-            gotos.push({
-                label: readString(node, 'label'),
-                path,
-                status: 'unknown',
-            });
-            return;
-        }
-
-        if (node.type === 'jump') {
-            const targetScene = readString(node, 'to');
-            jumps.push({
-                path,
-                status: resolveSceneTargetStatus(targetScene, knownSceneSet),
-                targetScene,
-            });
-        }
-    });
-
-    const labelPaths = new Map(labels.map((label) => [label.name, label.path]));
-    const labelSet = new Set(labelPaths.keys());
-    const resolvedGotos = gotos.map((goto) => ({
-        ...goto,
-        status: resolveLabelTargetStatus(goto.label, labelSet),
-        ...(labelPaths.has(goto.label) ? { targetPath: labelPaths.get(goto.label) } : {}),
-    }));
-    const missingTargets = [
-        ...calls.map((call) => call.status),
-        ...resolvedGotos.map((goto) => goto.status),
-        ...jumps.map((jump) => jump.status),
-    ].filter((status) => status === 'missing').length;
-
-    return {
-        calls,
-        currentSceneName: options.sceneName,
-        gotos: resolvedGotos,
-        jumps,
-        labels,
-        missingTargets,
-    };
-}
-
 function visitGraphNodes(
     nodes: PluginNode[],
-    basePath: ScriptPath,
-    visitor: (node: PluginNode, path: ScriptPath) => void,
-): void {
-    for (const [index, node] of nodes.entries()) {
-        const path = [...basePath, index];
-        visitor(node, path);
-
-        visitNestedGraphNodes(node, 'commands', [...path, 'commands'], visitor);
-        visitNestedGraphNodes(node, 'onFalse', [...path, 'onFalse'], visitor);
-        visitNestedGraphNodes(node, 'onTrue', [...path, 'onTrue'], visitor);
-        visitNestedGraphNodes(node, 'body', [...path, 'body'], visitor);
-
-        const options = readArray(node, 'options');
-        for (const [optionIndex, option] of options.entries()) {
-            if (!option || typeof option !== 'object') continue;
-            const commands = (option as Record<string, unknown>).commands;
-            if (!Array.isArray(commands)) continue;
-            visitGraphNodes(commands as PluginNode[], [...path, 'options', optionIndex, 'commands'], visitor);
-        }
-    }
-}
-
-function visitNestedGraphNodes(
-    node: PluginNode,
-    key: string,
     path: ScriptPath,
     visitor: (node: PluginNode, path: ScriptPath) => void,
 ): void {
-    const commands = readArray(node, key);
-    if (commands.length === 0) return;
-    visitGraphNodes(commands as PluginNode[], path, visitor);
+    for (const [index, node] of nodes.entries()) {
+        path.push(index);
+        visitor(node, path);
+
+        for (const key of GRAPH_CHILD_KEYS) {
+            const children = (node as Record<string, unknown>)[key];
+            if (!Array.isArray(children) || children.length === 0) continue;
+            path.push(key);
+            visitGraphNodes(children as PluginNode[], path, visitor);
+            path.pop();
+        }
+        const options = (node as Record<string, unknown>).options;
+        if (Array.isArray(options)) {
+            for (const [optionIndex, option] of (options as unknown[]).entries()) {
+                if (!option || typeof option !== 'object') continue;
+                const commands = (option as Record<string, unknown>).commands;
+                if (!Array.isArray(commands) || commands.length === 0) continue;
+                path.push('options', optionIndex, 'commands');
+                visitGraphNodes(commands as PluginNode[], path, visitor);
+                path.length -= 3;
+            }
+        }
+        path.pop();
+    }
 }
 
 function weatherCueLabel(node: PluginNode): string {

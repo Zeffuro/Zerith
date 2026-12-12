@@ -16,10 +16,11 @@ import { AnimationManager } from '../../managers/AnimationManager';
 import { AudioManager } from '../../managers/AudioManager';
 import { EventBus } from '../../managers/EventBus';
 import { EvidenceManager } from '../../managers/EvidenceManager';
+import { sourceFingerprint } from '../../managers/flowContinuation';
 import { FlowManager } from '../../managers/FlowManager';
 import { HistoryManager } from '../../managers/HistoryManager';
 import { ReadProgressManager } from '../../managers/ReadProgressManager';
-import { captureNativeReproducerSave, SaveManager } from '../../managers/SaveManager';
+import { captureNativeReproducerSave, capturePreviewHandoffSave, SaveManager } from '../../managers/SaveManager';
 import { SceneManager } from '../../managers/SceneManager';
 import { StateManager } from '../../managers/StateManager';
 import { registerBuiltinCheckpointHandlers } from '../../runtime/builtinCheckpointSupport';
@@ -238,6 +239,109 @@ describe('native reproducer primary capture', () => {
         Object.defineProperty(h.state.system.dialogue!, 'portraitUrl', { enumerable: true, get: getter });
         expect(() => captureNativeReproducerSave(h.engine, () => true)).toThrow(/own data/);
         expect(getter).not.toHaveBeenCalled();
+    });
+});
+
+async function handoffAtChoice() {
+    const script = [line('Opening'), choice, line('Tail')];
+    const h = await fixture(script);
+    const checkpoints = h.engine.checkpoints;
+    h.state.set('score', 3);
+    h.engine.start(); await flush();
+    h.state.set('score', 9);
+    void h.engine.playNext(); await flush();
+    h.events.emit('input:navigate', 'down');
+    return { checkpoints, h, save: capturePreviewHandoffSave(h.engine, () => true), script };
+}
+
+async function parkedHandoffDestination(script: BaseCommand[]) {
+    const h = await fixture(script);
+    const executed = vi.fn();
+    h.events.on('flow:execution', executed);
+    await h.scenes.jumpToScene('intro', script.length);
+    h.engine.start(); await flush();
+    expect(executed).not.toHaveBeenCalled();
+    expect(h.history.getAll()).toEqual([]);
+    return { ...h, executed };
+}
+
+describe('owned Preview handoff', () => {
+    it('quietly restores exact ordered frames and can capture them again at the retained choice', async () => {
+        vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { run(0); return 1; });
+        const { checkpoints, h, save } = await handoffAtChoice();
+        expect(save.renderedChoice).toEqual({ labels: ['Left', 'Right'], selected: 1 });
+        expect(save.system.history?.[0].readState).toBeDefined();
+        expect(save.rollback.frames.map(frame => frame.payload.state.score)).toEqual([3, 9]);
+        expect(h.storage.getItem).not.toHaveBeenCalled();
+        expect(h.storage.setItem).not.toHaveBeenCalled();
+        expect(h.storage.removeItem).not.toHaveBeenCalled();
+        expect(h.thumbnail).not.toHaveBeenCalled();
+        const script = [line('Opening'), choice, line('Revised')];
+        const continuation = save.continuation!;
+        continuation.runtimeScript[2].command = script[2];
+        continuation.sourceFingerprint = sourceFingerprint(script, []);
+        save.rollback.sources[0].sourceFingerprint = continuation.sourceFingerprint;
+        save.rollback.sources[0].runtimeScript[2].command = script[2];
+
+        const to = await parkedHandoffDestination(script);
+        const reads = to.readProgress.getAll();
+        const selected = vi.fn();
+        to.events.on('choice:selected', selected);
+        await expect(to.engine.restoreReproducerSave(save, { owns: () => true })).rejects.toThrow();
+        await to.engine.restorePreviewHandoffSave(save, { owns: () => true });
+        expect(to.state.get('score')).toBe(9);
+        expect(to.history.serialize()).toEqual(h.history.serialize());
+        expect(to.readProgress.getAll()).toEqual(reads);
+        expect(selected).not.toHaveBeenCalled();
+        expect(to.executed).toHaveBeenCalledTimes(1);
+        expect(to.engine.checkpoints.list().map(entry => entry.metadata)).toEqual(checkpoints.list().map(entry => entry.metadata));
+        const recaptured = capturePreviewHandoffSave(to.engine, () => true);
+        expect(recaptured.renderedChoice).toEqual(save.renderedChoice);
+        const [earlier, anchor] = recaptured.rollback.frames;
+        expect(earlier).toEqual(save.rollback.frames[0]);
+        const previous = save.rollback.frames[1];
+        expect(anchor).toEqual({ ...previous, continuation: { ...previous.continuation, provenance: {
+            ...previous.continuation.provenance, occurrence: to.flow.currentPresentationContext?.occurrence,
+        } } });
+        const second = await parkedHandoffDestination(script);
+        await second.engine.restorePreviewHandoffSave(recaptured, { owns: () => true });
+        expect(second.engine.checkpoints.list()).toHaveLength(2);
+        second.events.emit('input:confirm'); await flush();
+        expect(second.state.system.dialogue?.text).toBe('Revised');
+        await second.engine.restoreCheckpoint(second.engine.checkpoints.list()[0].handle); await flush();
+        expect(second.state.get('score')).toBe(3);
+        expect(second.state.system.dialogue?.text).toBe('Opening');
+    });
+
+    it('rejects forged earlier replay before adopting primary state or publishing history', async () => {
+        const { save, script } = await handoffAtChoice();
+        const to = await parkedHandoffDestination(script);
+        save.rollback.frames[0].continuation.replay!.command.text = 'Forged';
+        const loaded = vi.fn();
+        to.events.on('state:loaded', loaded);
+        await expect(to.engine.restorePreviewHandoffSave(save, { owns: () => true })).rejects.toThrow(/rollback history/);
+        expect(to.state.get('score')).toBeUndefined();
+        expect(to.engine.checkpoints.list()).toEqual([]);
+        expect(to.executed).not.toHaveBeenCalled();
+        expect(loaded).not.toHaveBeenCalled();
+    });
+
+    it.each(['abort', 'owner'] as const)('rejects a stale handoff during the asynchronous preflight (%s)', async kind => {
+        const { save, script } = await handoffAtChoice();
+        const to = await parkedHandoffDestination(script);
+        const signal = new AbortController();
+        let finish!: () => void, owns = true;
+        vi.spyOn(to.assets, 'preloadSceneAssets').mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+        const pending = to.engine.restorePreviewHandoffSave(save, { owns: () => owns, signal: signal.signal });
+        const rejected = expect(pending).rejects.toThrow();
+        await flush();
+        expect(finish).toBeTypeOf('function');
+        if (kind === 'abort') signal.abort();
+        else owns = false;
+        finish(); await rejected;
+        expect(to.state.get('score')).toBeUndefined();
+        expect(to.engine.checkpoints.list()).toEqual([]);
+        expect(to.executed).not.toHaveBeenCalled();
     });
 });
 

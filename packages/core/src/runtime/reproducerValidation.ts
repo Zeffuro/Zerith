@@ -7,6 +7,8 @@ import type { RenderedChoice } from './reproducerRender';
 
 import { parseStoryAudioSnapshot } from '../managers/audio/StoryAudioSnapshot';
 import { isCursor, parseFlowContinuation } from '../managers/flowContinuation';
+import { normalizeHistoryReadState } from '../managers/historyReadState';
+import { normalizeHistoryVoice } from '../managers/historyVoice';
 import { ContentSchemaVersionSchema } from '../schemas/contentVersionSchemas';
 import { commandChildKeys } from '../source/commandStructure';
 import { cloneBoundedJsonData } from '../utils/boundedJsonData';
@@ -14,6 +16,7 @@ import { normalizeDialogueVoiceAttachment } from '../utils/DialogueVoice';
 import { isLocalAssetPath } from '../utils/localAssetPath';
 import { snapshotNarrativePayload } from './narrativeCheckpointPayload';
 import { PRIMARY_NARRATIVE_LIMITS } from './narrativeRestoreData';
+import { parsePortableRollbackSuffix } from './portableRollbackSuffix';
 import { validateParsedProvenancePacket } from './provenanceValidation';
 import { CURRENT_SAVE_SCHEMA_VERSION } from './saveSchemaVersion';
 
@@ -44,7 +47,20 @@ export function assertReproducerContinuation(input: FlowContinuation, scene: str
     validateParsedProvenancePacket(parsed, scene, readSource, work);
 }
 
-export function parseReproducerSave(input: unknown): ReproducerSave {
+export function parsePreviewHandoffSave(input: unknown) {
+    if (!record(input)) throw new Error('The preview handoff save is invalid.');
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    const rollback = descriptors.rollback;
+    if (!rollback?.enumerable || !Object.hasOwn(rollback, 'value')) throw new Error('The preview handoff requires rollback history.');
+    delete descriptors.rollback;
+    const primary: unknown = Object.create(Object.getPrototypeOf(input) as null | object, descriptors);
+    const save = parseReproducerSave(primary, true);
+    const history = parsePortableRollbackSuffix(rollback.value);
+    if (!history) throw new Error('The preview handoff rollback history is invalid.');
+    return { history, save };
+}
+
+export function parseReproducerSave(input: unknown, includeHistoryMetadata = false): ReproducerSave {
     const copy: unknown = cloneBoundedJsonData(input, { ...PRIMARY_NARRATIVE_LIMITS, omitUndefined: false });
     requireShape(copy, [...saveKeys, 'renderedChoice'], saveKeys, 'save');
     const { contentSchemaVersion, index, meta, narrative, saveSchemaVersion, sceneName, state, system } = copy;
@@ -65,7 +81,7 @@ export function parseReproducerSave(input: unknown): ReproducerSave {
             assertLocalPath(entry.source.source, 'story audio cue source');
         }
     }
-    validatePresentation(system, narrative.items);
+    validatePresentation(system, narrative.items, includeHistoryMetadata);
     const payload = snapshotNarrativePayload({ history: system.history ?? [], items: narrative.items, state, system, version: 1 }, PRIMARY_NARRATIVE_LIMITS);
     const items = system.items as string[];
     if (payload.system.items.length !== items.length || payload.system.items.some((id, itemIndex) => id !== items[itemIndex])) {
@@ -168,7 +184,7 @@ function validateCommandPaths(commands: BaseCommand[]): void {
     }
 }
 
-function validatePresentation(system: unknown, items: unknown): asserts system is Record<string, unknown> {
+function validatePresentation(system: unknown, items: unknown, includeHistoryMetadata: boolean): asserts system is Record<string, unknown> {
     requireShape(system, ['background', 'bgm', 'dialogue', 'fadeAlpha', 'history', 'items', 'sprites', 'weather'], ['items', 'sprites', 'weather'], 'system');
     if (Object.hasOwn(system, 'background')) assertLocalPath(system.background, 'background');
     if (Object.hasOwn(system, 'bgm')) assertLocalPath(system.bgm, 'background music');
@@ -184,7 +200,12 @@ function validatePresentation(system: unknown, items: unknown): asserts system i
     for (const effect of Object.values(system.weather)) requireShape(effect, weatherKeys, ['id', 'preset'], 'weather');
     if (Object.hasOwn(system, 'history')) {
         if (!Array.isArray(system.history) || system.history.length > 200) throw new Error('Preview snapshot history is invalid.');
-        for (const entry of system.history) requireShape(entry, historyKeys, historyKeys, 'history entry');
+        const allowed = includeHistoryMetadata ? [...historyKeys, 'readState', 'voice'] : historyKeys;
+        for (const entry of system.history) {
+            requireShape(entry, allowed, historyKeys, 'history entry');
+            if ((Object.hasOwn(entry, 'readState') && !normalizeHistoryReadState(entry.readState))
+                || (Object.hasOwn(entry, 'voice') && !normalizeHistoryVoice(entry.voice))) throw new Error('Preview snapshot history metadata is invalid.');
+        }
     }
     if (!Array.isArray(items)) throw new Error('Preview snapshot inventory is invalid.');
     for (const item of items) {

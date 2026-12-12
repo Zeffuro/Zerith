@@ -24,6 +24,7 @@ import { useStartupProjectOpen } from './hooks/useStartupProjectOpen';
 import { useUnsavedWorkRecovery } from './hooks/useUnsavedWorkRecovery';
 import { useWindowStateRestore } from './hooks/useWindowStateRestore';
 import { setupConsoleInterceptor } from './services/consoleInterceptor';
+import { syncMonacoTheme } from './services/monacoSetup';
 import { useScriptStore } from './store/storeBootstrap';
 import { useSettingsStore } from './store/useSettingsStore';
 import { installEditorVisualSmokeHarness } from './testing/editorVisualSmokeHarness';
@@ -75,7 +76,10 @@ function App() {
     useEffect(() => {
         const themes = getThemeRegistry(customThemes);
         const selected = themes.find((t) => t.key === themeKey) ?? themes.find((t) => t.key === 'classic') ?? themes[0];
-        if (selected) applyTheme(selected);
+        if (selected) {
+            applyTheme(selected);
+            syncMonacoTheme();
+        }
     }, [customThemes, themeKey]);
 
     return (

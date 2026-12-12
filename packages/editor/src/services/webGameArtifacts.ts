@@ -9,17 +9,22 @@ import type {
     SceneFile,
     Script,
 } from '@zeffuro/zerith-core';
+import type { ExportFileHash, ReleaseReadiness } from '@zeffuro/zerith-core/utils/ReleaseReadiness';
 import type { Zippable } from 'fflate';
 
 import { collectCompiledContentCacheSources, collectDependencyPaths, collectLocaleResourceDependencies, compileContentManifest, mergeAssetDependencies } from '@zeffuro/zerith-core';
 import { parseSceneSource } from '@zeffuro/zerith-core/source';
+import { assertReceiptPathAvailable, assertReleaseReady, collectReleaseReadiness, createExportReceipt, EXPORT_RECEIPT_FILE, releaseLocaleReadError, validateReleaseContent } from '@zeffuro/zerith-core/utils/ReleaseReadiness';
 import { strToU8 } from 'fflate';
 
 import type { BrowserDesktopExportArtifactManifest } from './browserParityReport';
-import type { ExportCachePolicy, ExportGameOptions } from './exportGame';
+import type { ExportGameOptions } from './exportGame';
 
 import { createBrowserDesktopExportArtifactManifest } from './browserParityReport';
-import { fsReadBinaryFile, fsReadDirectory, fsReadTextFile } from './fs';
+import { fsReadBinaryFile, fsReadTextFile } from './fs';
+import { walkSavedProjectEntries } from './savedProjectInventory';
+
+declare const __ZERITH_PLAYER_VERSION__: string;
 
 const PLAYER_TEMPLATE_FILES = import.meta.glob<string>(
     '../../../player/dist/{index.html,assets/*.js,assets/*.css,zerith-player/*.svg,zerith-player/THIRD_PARTY_NOTICES.txt}',
@@ -30,7 +35,7 @@ const PLAYER_TEMPLATE_FILES = import.meta.glob<string>(
     },
 );
 
-export type NativeProjectFile = { path: string; sourcePath: string };
+export type NativeProjectFile = { path: string; sha256?: string; sourcePath: string };
 
 export type WebGameArtifacts = {
     artifactManifest: BrowserDesktopExportArtifactManifest;
@@ -38,6 +43,7 @@ export type WebGameArtifacts = {
     nativeFiles: NativeProjectFile[];
     playerFileCount: number;
     projectFiles: string[];
+    readiness?: ReleaseReadiness;
 };
 
 type PrepareWebGameDependencies = {
@@ -45,6 +51,14 @@ type PrepareWebGameDependencies = {
 };
 
 type ReadProjectText = (path: string) => Promise<string> | string;
+
+export async function checkWebRelease(gamePath: string): Promise<ReleaseReadiness> {
+    const files = Object.create(null) as Zippable;
+    const projectFiles = await addProjectFiles(files, gamePath, []);
+    const readText = createInventoryTextReader(gamePath, new Set(projectFiles));
+    const { readiness } = await compileWebProject(readText, gamePath, projectFiles);
+    return readiness;
+}
 
 export async function prepareWebGameArtifacts(
     gamePath: string,
@@ -55,40 +69,47 @@ export async function prepareWebGameArtifacts(
     const playerFileCount = addPlayerTemplateFiles(files, options.base ?? './');
     const nativeFiles: NativeProjectFile[] = [];
     const projectFiles = await addProjectFiles(files, gamePath, dependencies.nativeProjectFiles ? nativeFiles : undefined);
-    await addCompiledContentManifest(files, gamePath, options.cachePolicy ?? 'hashed', dependencies.nativeProjectFiles ?? false, projectFiles);
-    const artifactManifest = await createBrowserExportArtifactManifest(files, projectFiles, nativeFiles);
-    return { artifactManifest, files, nativeFiles, playerFileCount, projectFiles };
-}
-
-async function addCompiledContentManifest(
-    zipEntries: Zippable,
-    gamePath: string,
-    cachePolicy: ExportCachePolicy,
-    nativeProjectFiles: boolean,
-    projectFiles: string[],
-): Promise<void> {
     const inventory = new Set(projectFiles);
-    const readText = nativeProjectFiles ? fsReadTextFile : createBufferedTextReader(gamePath, zipEntries, inventory);
-    const manifest = await readJson<GameManifest>(readText, joinVirtualPath(gamePath, 'game.json'));
-    const characters = await readManifestValue<Record<string, CharacterDefinition>>(readText, gamePath, manifest.characters, {});
-    const items = await readManifestValue<Record<string, ItemManifestEntry>>(readText, gamePath, manifest.items, {});
-    const macros = await readManifestValue<Record<string, Script>>(readText, gamePath, manifest.macros, {});
-    const scenes = await readScenes(readText, gamePath, manifest.scenes ?? {});
-    const locales = await readLocales(readText, gamePath, manifest.localization?.locales ?? {});
-    const compiled = compileContentManifest({
-        characters,
-        items,
-        locales,
-        macros,
-        manifest,
-        projectFiles,
-        scenes,
-    });
-    const hydrated = await hydrateCompiledDescriptorSources(readText, gamePath, compiled, manifest, inventory);
+    const textHashes = new Map<string, string>();
+    const readSource = createInventoryTextReader(gamePath, inventory);
+    const readText: ReadProjectText = dependencies.nativeProjectFiles
+        ? async path => {
+            const text = await readSource(path);
+            const relative = toProjectZipPath(gamePath, path);
+            if (inventory.has(relative)) {
+                const hash = await sha256Hex(strToU8(text));
+                if (textHashes.has(relative) && textHashes.get(relative) !== hash) throw new Error(`Export source changed during preparation: ${relative}`);
+                textHashes.set(relative, hash);
+            }
+            return text;
+        }
+        : createBufferedTextReader(gamePath, files, inventory);
+    const { compiled, manifest, readiness } = await compileWebProject(readText, gamePath, projectFiles);
+    assertReleaseReady(readiness);
+    const sourceHashes = dependencies.nativeProjectFiles ? await hashNativeSources(gamePath, projectFiles) : undefined;
+    if (sourceHashes) {
+        for (const [path, hash] of textHashes) {
+            if (sourceHashes[path].hash !== hash) throw new Error(`Export source changed during preparation: ${path}`);
+        }
+        for (const file of nativeFiles) file.sha256 = sourceHashes[file.path].hash;
+    }
+    const cachePolicy = options.cachePolicy ?? 'hashed';
     const exported = cachePolicy === 'none'
-        ? hydrated
-        : await attachCacheManifest(gamePath, manifest, hydrated, nativeProjectFiles ? undefined : { inventory, zipEntries });
-    zipEntries['zerith.content.json'] = strToU8(`${JSON.stringify(exported, undefined, 2)}\n`);
+        ? compiled
+        : await attachCacheManifest(gamePath, manifest, compiled, sourceHashes ? undefined : { inventory, zipEntries: files }, sourceHashes);
+    files['zerith.content.json'] = strToU8(`${JSON.stringify(exported, undefined, 2)}\n`);
+    const hashes = { ...sourceHashes, ...await hashBufferedFiles(files) };
+    const receipt = createExportReceipt(readiness, {
+        base: options.base ?? './', cachePolicy,
+        playerVersion: typeof __ZERITH_PLAYER_VERSION__ === 'string' ? __ZERITH_PLAYER_VERSION__ : undefined,
+        profile: options.profile ?? 'itch-html5',
+    }, projectFiles, hashes);
+    files[EXPORT_RECEIPT_FILE] = strToU8(`${JSON.stringify(receipt, undefined, 2)}\n`);
+    const artifactManifest = createBrowserDesktopExportArtifactManifest([...Object.keys(files), ...nativeFiles.map(file => file.path)], {
+        fileHashes: { 'zerith.content.json': hashes['zerith.content.json'].hash },
+        projectFiles,
+    });
+    return { artifactManifest, files, nativeFiles, playerFileCount, projectFiles, readiness };
 }
 
 function addPlayerTemplateFiles(zipEntries: Zippable, base: string): number {
@@ -110,38 +131,16 @@ function addPlayerTemplateFiles(zipEntries: Zippable, base: string): number {
 async function addProjectFiles(zipEntries: Zippable, gamePath: string, nativeFiles?: NativeProjectFile[]): Promise<string[]> {
     const projectFiles: string[] = [];
 
-    const walk = async (directoryPath: string) => {
-        const entries = await fsReadDirectory(directoryPath);
-
-        for (const entry of entries) {
-            if (['.dev_docs', '.git', 'node_modules'].includes(entry.name.toLowerCase())) continue;
-            const path = joinVirtualPath(directoryPath, entry.name);
-            if (entry.name.includes('\\')) throw new Error(`Cannot export a file or directory name containing a backslash: ${path}`);
-            if (entry.isSymlink) {
-                throw new Error(`Cannot export symbolic link: ${path}`);
-            }
-            if (entry.isDirectory) {
-                await walk(path);
-                continue;
-            }
-
-            if (!entry.isFile) continue;
-
-            const zipPath = toProjectZipPath(gamePath, path);
-            if (zipPath === 'index.html' || zipPath === 'zerith.content.json' || zipPath.startsWith('zerith-player/')) {
-                throw new Error(`Project file conflicts with player output: ${zipPath}`);
-            }
-
-            if (nativeFiles) {
-                nativeFiles.push({ path: zipPath, sourcePath: path });
-            } else {
-                zipEntries[zipPath] = await fsReadBinaryFile(path);
-            }
-            projectFiles.push(zipPath);
+    for await (const { isDirectory, isFile, path, relativePath } of walkSavedProjectEntries(gamePath)) {
+        assertReceiptPathAvailable(relativePath);
+        if (isDirectory || !isFile) continue;
+        if (relativePath === 'index.html' || relativePath === 'zerith.content.json' || relativePath.startsWith('zerith-player/')) {
+            throw new Error(`Project file conflicts with player output: ${relativePath}`);
         }
-    };
-
-    await walk(gamePath);
+        if (nativeFiles) nativeFiles.push({ path: relativePath, sourcePath: path });
+        else zipEntries[relativePath] = await fsReadBinaryFile(path);
+        projectFiles.push(relativePath);
+    }
     return projectFiles;
 }
 
@@ -150,6 +149,7 @@ async function attachCacheManifest(
     manifest: GameManifest,
     compiled: CompiledContentManifest,
     buffered: { inventory: ReadonlySet<string>; zipEntries: Zippable } | undefined,
+    sourceHashes?: Record<string, ExportFileHash>,
 ): Promise<CompiledContentManifest> {
     const entries: Record<string, CompiledContentCacheEntry> = {};
     const sources = [
@@ -174,7 +174,7 @@ async function attachCacheManifest(
         const { invoke } = await import('@tauri-apps/api/core');
         const localSources = sources.filter((source) => !isExternalAssetPath(source.path));
         const sourcePaths = localSources.map((source) => toProjectZipPath(gamePath, resolveProjectFilePath(gamePath, source.path)));
-        const hashes = await invoke<Record<string, { hash: string; size: number }>>('hash_export_sources', {
+        const hashes = sourceHashes ?? await invoke<Record<string, ExportFileHash>>('hash_export_sources', {
             gamePath,
             paths: [...new Set(sourcePaths)],
         });
@@ -203,20 +203,29 @@ function cloneDependencies(dependencies: CompiledAssetDependencies): CompiledAss
     };
 }
 
-async function createBrowserExportArtifactManifest(
-    zipEntries: Zippable,
-    projectFiles: readonly string[],
-    nativeFiles: readonly NativeProjectFile[],
-): Promise<BrowserDesktopExportArtifactManifest> {
-    const compiledContentBytes = toHashableBytes(zipEntries['zerith.content.json']);
-    const fileHashes = compiledContentBytes === undefined
-        ? undefined
-        : { 'zerith.content.json': await sha256Hex(compiledContentBytes) };
-
-    return createBrowserDesktopExportArtifactManifest([...Object.keys(zipEntries), ...nativeFiles.map((file) => file.path)], {
-        ...(fileHashes === undefined ? {} : { fileHashes }),
+async function compileWebProject(
+    readText: ReadProjectText,
+    gamePath: string,
+    projectFiles: string[],
+) {
+    const manifest = await readJson<GameManifest>(readText, joinVirtualPath(gamePath, 'game.json'));
+    const characters = await readManifestValue<Record<string, CharacterDefinition>>(readText, gamePath, manifest.characters, {});
+    const items = await readManifestValue<Record<string, ItemManifestEntry>>(readText, gamePath, manifest.items, {});
+    const macros = await readManifestValue<Record<string, Script>>(readText, gamePath, manifest.macros, {});
+    const scenes = await readScenes(readText, gamePath, manifest.scenes ?? {});
+    const locales = await readLocales(readText, gamePath, manifest.localization?.locales ?? {});
+    const releaseLocales = validateReleaseContent(manifest, locales);
+    const compiled = compileContentManifest({
+        characters,
+        items,
+        locales,
+        macros,
+        manifest,
         projectFiles,
+        scenes,
     });
+    const hydrated = await hydrateCompiledDescriptorSources(readText, gamePath, compiled, manifest, new Set(projectFiles));
+    return { compiled: hydrated, manifest, readiness: collectReleaseReadiness(manifest, scenes, hydrated, projectFiles, { locales: releaseLocales, macros }) };
 }
 
 function createBufferedTextReader(gamePath: string, zipEntries: Zippable, inventory: ReadonlySet<string>): ReadProjectText {
@@ -227,6 +236,31 @@ function createBufferedTextReader(gamePath: string, zipEntries: Zippable, invent
         if (!bytes) throw new Error(`Project file is unavailable: ${relative}`);
         return decoder.decode(bytes);
     };
+}
+
+function createInventoryTextReader(gamePath: string, inventory: ReadonlySet<string>): ReadProjectText {
+    return path => {
+        const relative = toProjectZipPath(gamePath, path);
+        if (!inventory.has(relative)) throw new Error(`Project file is unavailable: ${relative}`);
+        return fsReadTextFile(path);
+    };
+}
+
+async function hashBufferedFiles(files: Record<string, Uint8Array>): Promise<Record<string, ExportFileHash>> {
+    const hashes = Object.create(null) as Record<string, ExportFileHash>;
+    for (const [path, bytes] of Object.entries(files)) {
+        hashes[path] = { hash: await sha256Hex(bytes), size: bytes.byteLength };
+    }
+    return hashes;
+}
+
+async function hashNativeSources(gamePath: string, paths: string[]): Promise<Record<string, ExportFileHash>> {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const hashes = await invoke<Record<string, ExportFileHash>>('hash_export_sources', { gamePath, paths });
+    for (const path of paths) {
+        if (!Object.hasOwn(hashes, path)) throw new Error(`Export source disappeared: ${path}`);
+    }
+    return hashes;
 }
 
 async function hydrateCompiledDescriptorSources(
@@ -241,12 +275,12 @@ async function hydrateCompiledDescriptorSources(
         readSheetSources(readText, gamePath, compiled.assets.all.spritesheets, 'texture'),
     ]);
     const required = collectLocaleResourceDependencies(manifest);
-    for (const sheet of required.audiosheets) if (!isExternalAssetPath(sheet) && !audiosheetSources[sheet]) throw new Error(`Locale voice descriptor is unavailable or invalid: ${sheet}`);
+    for (const sheet of required.audiosheets) if (!isExternalAssetPath(sheet) && !audiosheetSources[sheet]) throw new Error(`game.json#localization.profiles: Locale voice descriptor is unavailable or invalid: ${sheet}`);
     for (const resource of collectDependencyPaths(hydrateDependencies(required, audiosheetSources, spritesheetSources))) {
         if (isExternalAssetPath(resource)) continue;
         const local = decodeURIComponent(resource.split(/[?#]/u, 1)[0]);
         const path = toProjectZipPath(gamePath, resolveProjectFilePath(gamePath, local));
-        if (!projectFiles.has(path)) throw new Error(`Locale resource is unavailable: ${resource}`);
+        if (!projectFiles.has(path)) throw new Error(`game.json#localization.profiles: Locale resource is unavailable: ${resource}`);
     }
     const byScene = Object.fromEntries(
         Object.entries(compiled.assets.byScene).map(([sceneName, dependencies]) => [
@@ -329,7 +363,8 @@ function readBufferedCacheSource(gamePath: string, assetPath: string, zipEntries
 }
 
 async function readJson<T>(readText: ReadProjectText, path: string): Promise<T> {
-    return JSON.parse(await readText(path)) as T;
+    const source = await readText(path);
+    return JSON.parse(source.replace(/^\uFEFF/u, '')) as T;
 }
 
 async function readLocales(
@@ -337,14 +372,17 @@ async function readLocales(
     gamePath: string,
     locales: Record<string, LocaleBundle | string>,
 ): Promise<Record<string, LocaleBundle>> {
-    const entries = await Promise.all(Object.entries(locales).map(async ([locale, value]) => [
-        locale,
-        typeof value === 'string'
-            ? await readJson<LocaleBundle>(readText, resolveProjectFilePath(gamePath, value))
-            : value,
-    ] as const));
+    const entries = await Promise.allSettled(Object.entries(locales).map(async ([locale, value]) => {
+        if (typeof value !== 'string') return [locale, value] as const;
+        const path = resolveProjectFilePath(gamePath, value);
+        try { return [locale, await readJson<LocaleBundle>(readText, path)] as const; }
+        catch { throw releaseLocaleReadError(value, locale); }
+    }));
 
-    return Object.fromEntries(entries);
+    return Object.fromEntries(entries.map(entry => {
+        if (entry.status === 'rejected') throw entry.reason as Error;
+        return entry.value;
+    }));
 }
 
 async function readManifestValue<T>(readText: ReadProjectText, gamePath: string, value: string | T | undefined, fallback: T): Promise<T> {
@@ -358,7 +396,8 @@ async function readManifestValue<T>(readText: ReadProjectText, gamePath: string,
 async function readScene(readText: ReadProjectText, gamePath: string, source: string, sceneName: string): Promise<SceneFile | Script> {
     const path = resolveProjectFilePath(gamePath, source);
     if (!/\.zerith(?:[?#].*)?$/iu.test(source)) return readJson<SceneFile | Script>(readText, path);
-    const result = parseSceneSource(await readText(path), { path: source, sceneName });
+    const text = await readText(path);
+    const result = parseSceneSource(text.replace(/^\uFEFF/u, ''), { path: source, sceneName });
     if (!result.success) {
         throw new TypeError(result.diagnostics.filter(diagnostic => diagnostic.severity === 'error')
             .map(diagnostic => `${source}:${diagnostic.span.start.line}:${diagnostic.span.start.column}: ${diagnostic.message}`).join('\n'));

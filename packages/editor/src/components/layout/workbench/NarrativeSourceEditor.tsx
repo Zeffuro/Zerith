@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import type { NarrativeSourceSnapshot } from '../../../services/narrativeSourceReveal';
 
 import { editorTheme as t } from '../../../theme/editorTheme';
+import { zerithMonacoTheme } from '../../../theme/monacoTheme';
 
 export function NarrativeSourceEditor({ snapshot }: { snapshot: NarrativeSourceSnapshot }) {
     const [current, setCurrent] = useState(() => snapshot.current());
@@ -32,6 +33,6 @@ export function NarrativeSourceEditor({ snapshot }: { snapshot: NarrativeSourceS
         <div role="status">{current && snapshot.current() ? 'Verified source snapshot — read-only' : 'Stale source snapshot — reveal the selected command again'}<br />{snapshot.location.file}</div>
         <Editor defaultLanguage="json" height="100%" key={snapshot.revision} onMount={editor => setBinding({ editor, revision: snapshot.revision })}
             options={{ ariaLabel: 'Verified narrative source', automaticLayout: true, domReadOnly: true, readOnly: true, tabFocusMode: true, wordWrap: 'on' }}
-            path={`zerith-debug-source://source/${encodeURIComponent(snapshot.location.file)}`} value={snapshot.location.text} />
+            path={`zerith-debug-source://source/${encodeURIComponent(snapshot.location.file)}`} theme={zerithMonacoTheme} value={snapshot.location.text} />
     </section>;
 }

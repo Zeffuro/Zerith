@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fs = vi.hoisted(() => ({
     read: vi.fn<(path: string) => Promise<string>>(),
-    write: vi.fn<(path: string, text: string, options?: { expectedContent?: string }, current?: () => boolean) => Promise<void>>(),
+    write: vi.fn<(path: string, text: string, options?: { expectedContent?: string }, current?: () => boolean, onWriteStart?: () => void) => Promise<void>>(),
 }));
 vi.mock('../fs', async importOriginal => ({ ...await importOriginal<typeof import('../fs')>(), fsReadDirectory: () => Promise.resolve([]), fsReadTextFile: fs.read, fsWriteTextFile: fs.write }));
 vi.mock('@zeffuro/zerith-core', () => ({ deepClone: structuredClone, WEATHER_PRESET_DEFAULTS: {} }));
@@ -17,6 +17,7 @@ import { saveProjectBeforeExport } from '../exportPreflight';
 import { buildReferenceScannerState } from '../referenceScanner/refresh';
 import { activeSceneDocument, currentSceneDocumentErrors, replaceSceneDocumentText } from '../sceneDocuments/authority';
 import { openWriterSceneDocument } from '../sceneDocuments/open';
+import { matchingWriterSave } from '../sceneDocuments/pendingSaves';
 import { sceneDocumentKey, sceneDocumentModelPath } from '../sceneDocuments/reader';
 import { saveWriterSceneDocument } from '../sceneDocuments/save';
 import { prepareStoryMap } from '../storyMap/storyMapProject';
@@ -239,11 +240,22 @@ describe('writer scene source authority', () => {
         const newer = source.replace('"Old"', '"Newer"');
         replaceSceneDocumentText(path, first);
         const gate = deferred<void>();
-        fs.write.mockImplementationOnce(async (file, text) => { await gate.promise; disk.set(file, text); });
+        fs.write.mockImplementationOnce(async (file, text, _options, _current, onWriteStart) => {
+            onWriteStart?.();
+            disk.set(file, text);
+            await gate.promise;
+        });
         const saving = saveWriterSceneDocument(path);
+        const acknowledged = matchingWriterSave(path, first);
+        expect(acknowledged).toBeDefined();
+        expect(disk.get(path)).toBe(first);
+        expect(tab().savedTextContent).toBe(source);
         replaceSceneDocumentText(path, newer);
+        expect(matchingWriterSave(path, newer)).toBeUndefined();
         gate.resolve();
+        await expect(acknowledged).resolves.toBe(true);
         await expect(saving).rejects.toThrow('Newer edits remain unsaved');
+        expect(matchingWriterSave(path, first)).toBeUndefined();
         expect(disk.get(path)).toBe(first);
         expect(tab().textContent).toBe(newer);
         expect(tab().savedTextContent).toBe(first);

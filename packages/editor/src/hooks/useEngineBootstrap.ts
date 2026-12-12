@@ -3,6 +3,7 @@ import type { RefObject } from 'react';
 
 import { bootstrapEngine, createDesktopAnnouncementQueue, EngineConfigSchema, type EvidenceItem, FlowManager, installGameplayAccessibility } from '@zeffuro/zerith-core';
 import { voiceConventionSourceUnits } from '@zeffuro/zerith-core/source';
+import { createDesktopSaveStorage } from '@zeffuro/zerith-core/utils/DesktopSaveStorage';
 import { createLocaleFontOwner } from '@zeffuro/zerith-core/utils/Localization';
 import { useEffect, useRef } from 'react';
 
@@ -12,10 +13,11 @@ import { createPreviewFontOwner } from '../services/previewFont';
 import { bindPreviewLocalization, createPreviewLocalizationGateway, previewLocalizationSnapshot } from '../services/previewLocalization';
 import { bindPreviewReadScope, createPreviewReadScope } from '../services/previewReadScope';
 import { createPreviewSceneNavigationHandler } from '../services/previewSceneNavigation';
-import { getPreviewSourceGate } from '../services/previewSourceGate';
+import { getPreviewSourceGate, subscribePreviewSourceGate } from '../services/previewSourceGate';
 import { createPreviewAnnouncements } from '../services/previewVisualDescriptions';
 import { releaseEditorAssetUrl, resolveProjectAssetUrl } from '../services/runtime/assetUrls';
 import { createProjectAssetResolver } from '../services/runtime/assetUrls';
+import { isTauriRuntime } from '../services/runtime/runtimeEnvironment';
 import { readVoiceMatchingInventory } from '../services/voiceMatchingInventory';
 import { useProjectStore } from '../store/storeBootstrap';
 import { useEditorStore } from '../store/useEditorStore';
@@ -89,7 +91,7 @@ export function useEngineBootstrap({
         let destroyed = false;
         const controller = new AbortController();
         const canvas = canvasReference.current;
-        const voiceTreeRevision = useProjectStore.getState().treeRevision;
+        const { previewRevision: bootstrapPreviewRevision, scenes: bootstrapScenes } = useProjectStore.getState();
         let voiceInventory: readonly string[] | undefined;
         let ownedEngine: Engine | undefined;
         let detachFlowListeners: (() => void) | undefined;
@@ -102,7 +104,6 @@ export function useEngineBootstrap({
             characters: bootstrapCharacters,
             items: bootstrapItems,
             macros: bootstrapMacros,
-            scenes: bootstrapScenes,
         } = projectDataReference.current;
         const retireEngine = () => {
             if (ownedEngine && retiredEngine === ownedEngine) return;
@@ -134,7 +135,7 @@ export function useEngineBootstrap({
             && useProjectStore.getState().macros === bootstrapMacros
             && useProjectStore.getState().projectPath === projectPath
             && useProjectStore.getState().projectGeneration === projectGeneration
-            && (!manifest.voiceMatching || useProjectStore.getState().treeRevision === voiceTreeRevision);
+            && (!manifest.voiceMatching || useProjectStore.getState().previewRevision === bootstrapPreviewRevision);
         let fontFamilies: Record<string, string> = {};
         const localeFontOwner = createLocaleFontOwner(url => resolveProjectAssetUrl(url, projectPath), isCurrent, releaseEditorAssetUrl);
         const localization = createPreviewLocalizationGateway(script => {
@@ -191,6 +192,7 @@ export function useEngineBootstrap({
             localization.refresh(scriptReference.current);
 
             const container = containerReference.current;
+            const desktopStorage = !loadedEngineConfig?.storage && isTauriRuntime() ? globalThis.localStorage : undefined;
             const effectiveConfig: EngineConfig = {
                 ...PreviewDefaultEngineConfig,
                 ...loadedEngineConfig,
@@ -217,6 +219,7 @@ export function useEngineBootstrap({
                 canvas,
                 characters: bootstrapCharacters,
                 config: effectiveConfig,
+                ...(desktopStorage && { defaultStorage: createDesktopSaveStorage(desktopStorage, '') }),
                 items: toEvidenceDefinitions(bootstrapItems),
                 localization: localization.resolve,
                 macros: bootstrapMacros,
@@ -247,14 +250,24 @@ export function useEngineBootstrap({
                     container,
                     focusTarget: container,
                 });
-                detachAccessibility = () => { try { gameplay.dispose(); } finally { detachAnnouncements(); } };
+                const syncStoryControls = () => { gameplay.setSuspended(getPreviewSourceGate().blocked); };
+                const detachGate = subscribePreviewSourceGate(syncStoryControls);
+                syncStoryControls();
+                detachAccessibility = () => { detachGate(); try { gameplay.dispose(); } finally { detachAnnouncements(); } };
             }
             engine.logger = createGamePreviewLogger();
             setPreviewLogCaptureEnabled(true);
             engine.stateManager.setPersistent('projectPath', projectPath);
             if (!readScope.current()) return;
+            if (useProjectStore.getState().previewRevision !== bootstrapPreviewRevision) {
+                retireEngine();
+                assetResolver.dispose();
+                fontOwner.dispose();
+                localeFontOwner.dispose();
+                return;
+            }
             engineReference.current = engine;
-            useEngineBridgeStore.getState().setEngine(engine);
+            useEngineBridgeStore.getState().setEngine(engine, bootstrapPreviewRevision);
             if (!readScope.current()) return;
             engine.setInputEnabled(!!container?.ownerDocument && container.contains(container.ownerDocument.activeElement)
                 && !getPreviewSourceGate().blocked && container.dataset.stagePlacement !== 'true');
@@ -267,6 +280,7 @@ export function useEngineBootstrap({
             const playbackState = useEditorStore.getState();
             const shouldAutoplay = playbackState.playTrigger > playbackState.stopTrigger;
             if (shouldAutoplay) {
+                if (getPreviewSourceGate().blocked) return;
                 const requestId = nextPlaybackRequestId(playbackRequestIdReference);
                 void startPreviewPlayback(
                     engine,
@@ -276,12 +290,7 @@ export function useEngineBootstrap({
                     () => playbackRequestIdReference.current,
                 );
                 if (shouldFocusPreviewPlayback(container)) container?.focus();
-                return;
             }
-
-            const sceneManager = engine.scenes;
-            sceneManager.addScene('preview', scriptReference.current);
-            void sceneManager.jumpToScene('preview');
         })().catch((caughtError: unknown) => {
             retireEngine();
             if (isCurrent()) setPreviewLogCaptureEnabled(false);

@@ -38,6 +38,7 @@ export interface CreateManagersOptions {
     authoredReadStorageKey?: string;
     config: EngineConfig;
     contentSchemaVersion?: ContentSchemaVersion;
+    defaultStorage?: IStorageProvider;
     readProgressKey?: string;
 }
 
@@ -121,7 +122,7 @@ export function createManagers(options: CreateManagersOptions): CreateManagersRe
     };
     const input = new InputManager(events, inputContext, config.input);
 
-    const storage = resolveStorageProvider(config.storage);
+    const storage = resolveStorageProvider(config.storage ?? options.defaultStorage);
     const readProgress = new ReadProgressManager(storage, message => logger.warn(message), options.readProgressKey, { authoredStorageKey });
 
     const saveContext: SaveContext = {

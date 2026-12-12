@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { parseSceneSource } from '@zeffuro/zerith-core/source';
 import { collectLocaleResourceDependencies, compileVoiceMatching } from '@zeffuro/zerith-core/utils/ContentCompiler';
+import { collectReleaseReadiness, releaseLocaleReadError, validateReleaseContent } from '@zeffuro/zerith-core/utils/ReleaseReadiness';
 import { analyzeStoryGraph } from '@zeffuro/zerith-core/utils/StoryGraph';
 
 import { projectExportFiles } from './export-paths.mjs';
@@ -20,6 +21,7 @@ export function compileGameContent(gamePath, options = {}) {
     const macros = readManifestValue(projectFile, manifest.macros, {});
     const scenes = readScenes(projectFile, manifest.scenes ?? {});
     const locales = readLocales(projectFile, manifest.localization?.locales ?? {});
+    const releaseLocales = options.onReleaseCheck && validateReleaseContent(manifest, locales);
 
     const graph = analyzeStoryGraph(Object.fromEntries(
         Object.entries(scenes).map(([name, scene]) => [name, normalizeSceneSource(scene).commands]),
@@ -32,16 +34,16 @@ export function compileGameContent(gamePath, options = {}) {
     }
 
     const required = hydrateDescriptorSources(projectFile, collectLocaleResourceDependencies(manifest));
+    for (const sheet of required.audiosheets) {
+        if (/^(?:[a-z]+:)?\/\//iu.test(sheet)) continue;
+        const descriptor = readAssetJson(projectFile, sheet);
+        if (!isRecord(descriptor) || typeof descriptor.source !== 'string' || !descriptor.source) throw new Error(`game.json#localization.profiles: Locale voice descriptor is unavailable or invalid: ${sheet}`);
+    }
     for (const resource of collectDependencyPaths(required)) {
         if (/^(?:[a-z]+:)?\/\//iu.test(resource)) continue;
         const local = decodeURIComponent(resource.split(/[?#]/u, 1)[0]);
         const file = projectFile(local);
-        if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`Locale resource is unavailable: ${resource}`);
-    }
-    for (const sheet of required.audiosheets) {
-        if (/^(?:[a-z]+:)?\/\//iu.test(sheet)) continue;
-        const descriptor = readAssetJson(projectFile, sheet);
-        if (!isRecord(descriptor) || typeof descriptor.source !== 'string' || !descriptor.source) throw new Error(`Locale voice descriptor is unavailable or invalid: ${sheet}`);
+        if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`game.json#localization.profiles: Locale resource is unavailable: ${resource}`);
     }
     const globalAssets = hydrateDescriptorSources(projectFile, mergeAssetDependencies(
         collectCharacterAssetDependencies(characters),
@@ -93,6 +95,9 @@ export function compileGameContent(gamePath, options = {}) {
         ...(voiceMatching ? { voiceMatching } : {}),
     };
 
+    if (options.onReleaseCheck) {
+        options.onReleaseCheck(collectReleaseReadiness(manifest, scenes, compiled, options.projectFiles ?? [], { locales: releaseLocales, macros }));
+    }
     return cachePolicy === 'none'
         ? compiled
         : attachCacheManifest(projectFile, manifest, compiled);
@@ -376,21 +381,24 @@ function parseCueReference(assetUrl) {
 
 function readAssetJson(projectFile, assetUrl) {
     const filePath = projectFile(assetUrl);
-    return filePath && fs.existsSync(filePath) ? readJson(filePath) : undefined;
+    if (!filePath) return;
+    try { return readJson(filePath); } catch { return; }
 }
 
 function readJson(filePath) {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/u, ''));
 }
 
 function readLocales(projectFile, locales) {
     if (!isRecord(locales)) return {};
 
     return Object.fromEntries(
-        Object.entries(locales).map(([locale, value]) => [
-            locale,
-            typeof value === 'string' ? readJson(projectFile(value)) : value,
-        ]),
+        Object.entries(locales).map(([locale, value]) => {
+            if (typeof value !== 'string') return [locale, value];
+            const file = projectFile(value);
+            try { return [locale, readJson(file)]; }
+            catch { throw releaseLocaleReadError(value, locale); }
+        }),
     );
 }
 
@@ -414,7 +422,7 @@ function readScenes(projectFile, scenes) {
 function readScene(projectFile, source, sceneName) {
     const file = projectFile(source);
     if (!/\.zerith(?:[?#].*)?$/iu.test(source)) return readJson(file);
-    const result = parseSceneSource(fs.readFileSync(file, 'utf8'), { path: source, sceneName });
+    const result = parseSceneSource(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/u, ''), { path: source, sceneName });
     if (!result.success) {
         throw new TypeError(result.diagnostics.filter(diagnostic => diagnostic.severity === 'error')
             .map(diagnostic => `${source}:${diagnostic.span.start.line}:${diagnostic.span.start.column}: ${diagnostic.message}`).join('\n'));

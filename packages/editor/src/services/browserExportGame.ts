@@ -14,7 +14,7 @@ export async function exportGameForBrowser(
     isCurrent: ExportOwnership = () => true,
 ): Promise<ExportGameResult> {
     assertExportCurrent(isCurrent);
-    const { artifactManifest, files, playerFileCount, projectFiles } = await prepareWebGameArtifacts(gamePath, options);
+    const { artifactManifest, files, playerFileCount, projectFiles, readiness } = await prepareWebGameArtifacts(gamePath, options);
     assertExportCurrent(isCurrent);
     if (options.browserFolder) {
         const source = await browserFsAdapter.getDirectoryHandle(gamePath);
@@ -24,6 +24,7 @@ export async function exportGameForBrowser(
         return {
             artifactManifest,
             outDirectory,
+            readiness,
             stderr: '',
             stdout: `Created browser folder export: ${outDirectory}\nIncluded ${projectFiles.length} project files and ${playerFileCount} player runtime files.`,
         };
@@ -40,6 +41,7 @@ export async function exportGameForBrowser(
 
     return {
         artifactManifest,
+        readiness,
         stderr: options.zip === false
             ? 'Browser exports are downloaded as zip archives even when zip is disabled.\n'
             : '',
@@ -49,6 +51,7 @@ export async function exportGameForBrowser(
                 : `Created browser export download: ${downloadName}`,
             `Included ${projectFiles.length} project files and ${playerFileCount} player runtime files.`,
             'Included compiled content manifest: zerith.content.json',
+            'Included export receipt: export-receipt.json',
             `Compiled content cache: ${options.cachePolicy === 'none' ? 'disabled' : 'hashed local files'}`,
             `Base URL: ${options.base ?? './'}`,
         ].join('\n'),

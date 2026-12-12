@@ -20,7 +20,7 @@ import { nativeCheckpointBindings } from '../runtime/nativeCheckpointBindings';
 import { readNativeChoicePresentation } from '../runtime/nativeShownChoice';
 import { decodeStoredSaveSlot } from '../runtime/portableRollbackSuffix';
 import { assertReproducerContinuation, parseReproducerSave } from '../runtime/reproducerValidation';
-import { captureSaveNarrative, captureSavePrimary, isSaveNarrativeSource, parseNarrativeSaveState, registerSaveNarrativeConsumer } from '../runtime/saveNarrativeState';
+import { captureSaveNarrative, captureSavePrimary, exportSaveRollback, isSaveNarrativeSource, parseNarrativeSaveState, registerSaveNarrativeConsumer } from '../runtime/saveNarrativeState';
 import { CURRENT_SAVE_SCHEMA_VERSION } from '../runtime/saveSchemaVersion';
 import { SchemaRegistry } from '../schemas';
 import { CURRENT_CONTENT_SCHEMA_VERSION, LEGACY_CONTENT_SCHEMA_VERSION } from '../schemas/contentVersionSchemas';
@@ -92,6 +92,16 @@ export interface SaveState {
 const reproducerSaveVersions = new WeakMap<object, () => ContentSchemaVersion | undefined>();
 
 export function captureNativeReproducerSave(engine: Engine, owns: () => boolean): { renderedChoice?: RenderedChoice } & SaveState {
+    return capturePreviewSave(engine, owns);
+}
+
+export function capturePreviewHandoffSave(engine: Engine, owns: () => boolean): { renderedChoice?: RenderedChoice; rollback: PortableRollbackSuffix } & SaveState {
+    const save = capturePreviewSave(engine, owns, true);
+    if (!save.rollback) throw new Error('The complete preview rollback history is unavailable.');
+    return { ...save, rollback: save.rollback };
+}
+
+function capturePreviewSave(engine: Engine, owns: () => boolean, handoff = false): { renderedChoice?: RenderedChoice } & SaveState {
     const identity = captureNativeRestoreIdentity(engine);
     if (!identity || hasActiveEngineRestore(engine) || !nativeCheckpointBindings(engine)) throw new Error('A settled native Preview is required.');
     const model = jointRestoreParticipants(engine.scenes, engine.flow);
@@ -105,7 +115,8 @@ export function captureNativeReproducerSave(engine: Engine, owns: () => boolean)
             && primary() && !model.scene.isLoading() && presentation.current();
         if (!current() || owns() !== true || !current()) throw new Error('Preview snapshot ownership changed during capture.');
     };
-    const { continuation, current, index, narrative, payload, sceneName } = captureSavePrimary(engine, check);
+    const primary = captureSavePrimary(engine, check);
+    const { continuation, current, index, narrative, payload, sceneName } = primary;
     const provenance = continuation.provenance?.replay;
     if (!isCursor(index) || !continuation.replay || continuation.replay.kind !== presentation.kind || provenance?.origin.kind !== 'authored'
         || sceneName !== presentation.context.executionScene || !sameContinuationJson(provenance, presentation.context.provenance, { spent: 0 })
@@ -113,18 +124,25 @@ export function captureNativeReproducerSave(engine: Engine, owns: () => boolean)
     check(current);
     const contentSchemaVersion = version();
     if (contentSchemaVersion !== LEGACY_CONTENT_SCHEMA_VERSION && contentSchemaVersion !== CURRENT_CONTENT_SCHEMA_VERSION) throw new Error('The native save content version is unavailable.');
-    const history = payload.history.map(({ speaker, text, timestamp }) => ({ speaker, text, timestamp }));
+    const history = handoff ? payload.history : payload.history.map(({ speaker, text, timestamp }) => ({ speaker, text, timestamp }));
     const shown = presentation.kind === 'choice' ? readNativeChoicePresentation(engine.flow, presentation.context) : undefined;
     const renderedChoice = shown && { labels: shown.options.map(option => option.label), selected: shown.selected };
     const save = parseReproducerSave({
         contentSchemaVersion, continuation, index, meta: { contentSchemaVersion, savedAt: 0, saveSchemaVersion: CURRENT_SAVE_SCHEMA_VERSION, sceneName, slot: 0 },
         narrative, saveSchemaVersion: CURRENT_SAVE_SCHEMA_VERSION, sceneName, state: payload.state, system: withOptionalHistory(payload.system, history),
         ...(renderedChoice && { renderedChoice }),
-    });
+    }, handoff);
     check(current);
     assertReproducerContinuation(save.continuation, sceneName, unit => catalog.read(unit));
     check(current);
-    return save;
+    if (!handoff) return save;
+    const rollback = exportSaveRollback(engine, primary, () => { check(current); return true; }, true);
+    check(current);
+    if (shown) {
+        const currentChoice = readNativeChoicePresentation(engine.flow, presentation.context);
+        if (shown.options !== currentChoice?.options || shown.selected !== currentChoice.selected) throw new Error('The shown preview choice changed during capture.');
+    }
+    return { ...save, rollback };
 }
 
 const SAVE_HISTORY_MAX_ENTRIES = 200;
@@ -183,16 +201,7 @@ export class SaveManager implements ISaveManager {
         const saveString = this.storage.getItem(`${this.prefix}_${slot}`);
         if (!saveString) return undefined;
 
-        const saveData = this.parseSaveState(saveString);
-        if (!saveData) {
-            return undefined;
-        }
-
-        return saveData.meta ?? {
-            savedAt: 0,
-            sceneName: saveData.sceneName,
-            slot
-        };
+        return this.parseSaveState(saveString, true);
     }
 
     public hasSlot(slot: number): boolean {
@@ -389,7 +398,9 @@ export class SaveManager implements ISaveManager {
         return Array.isArray(value) && value.every((item) => typeof item === 'string');
     }
 
-    private parseSaveState(json: string): SaveState | undefined {
+    private parseSaveState(json: string): SaveState | undefined;
+    private parseSaveState(json: string, metadataOnly: true): SaveMeta | undefined;
+    private parseSaveState(json: string, metadataOnly = false): SaveMeta | SaveState | undefined {
         try {
             const decoded = decodeStoredSaveSlot(json);
             if (!decoded) return undefined;
@@ -401,7 +412,8 @@ export class SaveManager implements ISaveManager {
             const continuation = parsed.continuation === undefined ? undefined : parseFlowContinuation(parsed.continuation, reason => this.context.logWarn(reason));
             if (parsed.continuation !== undefined && (!continuation || (parsed.saveSchemaVersion !== 2 && parsed.saveSchemaVersion !== CURRENT_SAVE_SCHEMA_VERSION))) return undefined;
             const narrative = parsed.saveSchemaVersion === CURRENT_SAVE_SCHEMA_VERSION && Object.hasOwn(parsed, 'narrative') ? parseNarrativeSaveState(parsed.narrative) : undefined;
-            const rollback = narrative ? decoded.readRollback() : undefined;
+            const lightweight = metadataOnly && decoded.canReadMetadataOnly();
+            const rollback = narrative && !lightweight ? decoded.readRollback() : undefined;
 
             const meta = parsed.meta;
             if (meta !== undefined && !this.isSaveMeta(meta)) return undefined;
@@ -411,13 +423,12 @@ export class SaveManager implements ISaveManager {
             const saveSchemaVersion = this.toSaveSchemaVersion(parsed.saveSchemaVersion)
                 ?? (this.isSaveMeta(meta) ? meta.saveSchemaVersion : undefined)
                 ?? LEGACY_SAVE_SCHEMA_VERSION;
-            const parsedMeta = this.isSaveMeta(meta)
-                ? meta
-                : {
-                    savedAt: 0,
-                    sceneName: parsed.sceneName,
-                    slot: 0
-                };
+            const parsedMeta: SaveMeta = {
+                ...(this.isSaveMeta(meta) ? meta : { savedAt: 0, sceneName: parsed.sceneName, slot: 0 }),
+                contentSchemaVersion,
+                saveSchemaVersion,
+            };
+            if (lightweight) return parsedMeta;
 
             const parsedSystem = this.toSystemState(parsed.system);
 
@@ -427,18 +438,14 @@ export class SaveManager implements ISaveManager {
                 ...(continuation === undefined ? {} : { continuation }),
                 contentSchemaVersion,
                 index: parsed.index,
-                meta: {
-                    ...parsedMeta,
-                    contentSchemaVersion,
-                    saveSchemaVersion,
-                },
+                meta: parsedMeta,
                 saveSchemaVersion,
                 sceneName: parsed.sceneName,
                 state: this.sanitizeUserState(parsed.state),
                 system: parsedSystem ?? this.readLegacySystemState(parsed.state),
             };
             if (decoded.hasRollback && !rollback) markDiscardedRollbackHistory(result);
-            return result;
+            return metadataOnly ? result.meta : result;
         } catch {
             return undefined;
         }
