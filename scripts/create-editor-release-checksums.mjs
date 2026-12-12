@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const root = process.cwd();
+const { productName } = JSON.parse(await readFile(new URL('../packages/editor/src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
 const outputPath = readCliValue('--out') ?? '.release-checksums/SHA256SUMS.txt';
 const bundleRoot = readCliValue('--bundleDir') ?? 'packages/editor/src-tauri/target';
 const releaseTag = readCliValue('--release-tag');
@@ -80,12 +81,11 @@ async function findReleaseArtifactFiles(directory) {
 }
 
 function isReleaseArtifactFile(filePath) {
-    const normalized = filePath.replaceAll(path.sep, '/');
-    if (!normalized.includes('/bundle/')) return false;
-
+    // Tauri also stages packaging tools and unpacked application trees under bundle/.
+    if (path.basename(path.dirname(path.dirname(filePath))) !== 'bundle') return false;
     const name = path.basename(filePath);
-    return /\.(?:AppImage|deb|dmg|exe|msi|rpm|sig|zip)$/u.test(name)
-        || /\.app\.tar\.gz$/u.test(name);
+    if (!name.startsWith(productName)) return false;
+    return /^(?:[_-].+\.(?:AppImage|deb|dmg|exe|msi|rpm|zip)|\.app\.tar\.gz)(?:\.sig)?$/u.test(name.slice(productName.length));
 }
 
 function readCliValue(name) {
