@@ -51,10 +51,17 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: packages/editor/src-tauri -> target
+          workspaces: |
+            packages/editor/src-tauri -> target
+            packages/player/desktop-shell -> target
 
       - name: Install
         run: npm ci
+
+      - name: Build bundled game player
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/packages/player/desktop-shell/target
+        run: npm run build:player:desktop -- ${{ matrix.args }}
 
       - name: Public surface check
         run: npm run check:public
@@ -80,7 +87,7 @@ jobs:
       - name: Build Tauri editor packages
         uses: tauri-apps/tauri-action@v1
         with:
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} --config src-tauri/tauri.preview.conf.json
           projectPath: packages/editor
           uploadWorkflowArtifacts: true
           workflowArtifactNamePattern: Zerith-Editor-[version]-[platform]-[arch]-[bundle]
