@@ -1,6 +1,6 @@
 [package]
 name = "editor"
-version = "0.1.10"
+version = "0.2.0"
 description = "Zerith desktop authoring editor"
 authors = ["Zeffuro"]
 edition = "2021"
