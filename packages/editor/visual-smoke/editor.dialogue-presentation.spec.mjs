@@ -114,16 +114,25 @@ test('authors a dialogue presentation in Writer and plays its poses, camera and 
     expect(nextSource.replace(/presentation=\{.*\}/u, 'presentation={ "custom": "keep" }')).toBe(original);
 
     await dock(page, 'preview');
-    const preview = () => page.evaluate(async () => {
-        const engine = (await import('/src/store/useEngineBridgeStore.ts')).useEngineBridgeStore.getState().engine;
-        return engine && { camera: engine.display.getLayer('sprites').scale.x, current: engine.stateManager.system.dialogue?.text,
-            pose: engine.stateManager.system.sprites.ada?.pose, settled: engine.flow.currentPresentationSettled,
-            talking: engine.stateManager.system.sprites.ada?.animation };
+    const preview = await page.evaluateHandle(async () => {
+        const { useEngineBridgeStore } = await import('/src/store/useEngineBridgeStore.ts');
+        return () => {
+            const engine = useEngineBridgeStore.getState().engine;
+            return engine && { camera: engine.display.getLayer('sprites').scale.x, current: engine.stateManager.system.dialogue?.text,
+                pose: engine.stateManager.system.sprites.ada?.pose, settled: engine.flow.currentPresentationSettled,
+                talking: engine.stateManager.system.sprites.ada?.animation };
+        };
     });
-    await expect.poll(async () => (await preview()) !== undefined).toBe(true);
-    await page.getByTitle('Play Preview', { exact: true }).click();
-    await expect.poll(preview, { intervals: [50, 100, 100] }).toMatchObject({ camera: 2, pose: 'open', settled: false, talking: 'alternate' });
-    await expect.poll(preview, { timeout: 15_000 }).toMatchObject({ camera: 1, current: line, pose: 'close', settled: true });
+    await page.waitForFunction(read => Boolean(read()), preview);
+    const [shot] = await Promise.all([
+        page.waitForFunction(read => {
+            const frame = read();
+            return frame?.camera === 2 && frame;
+        }, preview, { timeout: 15_000 }),
+        page.getByTitle('Play Preview', { exact: true }).click(),
+    ]);
+    expect(await shot.jsonValue()).toMatchObject({ camera: 2, pose: 'open', settled: false, talking: 'alternate' });
+    await expect.poll(() => preview.evaluate(read => read()), { timeout: 15_000 }).toMatchObject({ camera: 1, current: line, pose: 'close', settled: true });
     await expect.poll(() => page.evaluate(() => globalThis.lineTimelineAudio)).toEqual([740, 160]);
     await page.getByTitle('Stop Preview', { exact: true }).click();
 

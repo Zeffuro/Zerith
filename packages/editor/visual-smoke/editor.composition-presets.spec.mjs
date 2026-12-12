@@ -158,6 +158,7 @@ test('creates editable composition macros and plays them in Preview and the expo
             const type = { css: 'text/css', html: 'text/html', js: 'text/javascript', svg: 'image/svg+xml' }[name.split('.').at(-1)] ?? 'application/json';
             return route.fulfill({ body: Buffer.from(zip[name]), contentType: type });
         });
+        await runtime.clock.install();
         await runtime.goto('http://127.0.0.1:1422/composition-check/');
         await runtime.getByRole('button', { name: 'New Game', exact: true }).click({ timeout: 10_000 });
         const canvas = runtime.locator('#game-canvas');
@@ -165,16 +166,25 @@ test('creates editable composition macros and plays them in Preview and the expo
         const expectFrame = async (rgb, name) => {
             let frame;
             await expect.poll(async () => {
+                if (name) await runtime.clock.fastForward(250);
                 frame = await canvas.screenshot();
                 return centerPixel(runtime, frame);
-            }, { intervals: [100], timeout: 10_000 }).toEqual(rgb);
+            }, { intervals: [100], timeout: 15_000 }).toEqual(rgb);
             if (name) await writeFile(testInfo.outputPath(name), frame);
         };
         await expectFrame([0, 0, 255]);
+        // Step through the transient shots so screenshot latency cannot consume a hold.
+        await runtime.clock.pauseAt(await runtime.evaluate(() => Date.now() + 5_000));
         await runtime.keyboard.press('Space');
         await expectFrame([255, 0, 0], 'camera-focus.png');
-        await expect(runtime.getByRole('status').filter({ hasText: 'Stage note for the east wing' })).toHaveCount(1, { timeout: 10_000 });
+        const caption = runtime.getByRole('status').filter({ hasText: 'Stage note for the east wing' });
+        await expect.poll(async () => {
+            await runtime.clock.fastForward(350);
+            return caption.count();
+        }, { timeout: 10_000, intervals: [50] }).toBe(1);
+        await runtime.clock.fastForward(2_200);
         await expectFrame([34, 221, 34], 'cut-in.png');
+        await runtime.clock.resume();
         await expect(runtime.getByRole('status').filter({ hasText: 'The composition finished.' })).toHaveCount(1, { timeout: 10_000 });
         await expectFrame([255, 204, 0]);
     } finally {

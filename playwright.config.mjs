@@ -3,7 +3,9 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
     reporter: process.env.CI ? 'list' : undefined,
     workers: process.env.CI ? 1 : undefined,
+    timeout: process.env.CI ? 60_000 : 30_000,
     expect: {
+        timeout: process.env.CI ? 15_000 : 5_000,
         toHaveScreenshot: {
             maxDiffPixelRatio: 0.01,
             threshold: 0.2,

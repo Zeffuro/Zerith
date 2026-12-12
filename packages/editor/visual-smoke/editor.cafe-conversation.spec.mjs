@@ -25,7 +25,7 @@ const tails = ['Thank you for letting me get there slowly.', 'Next time, come th
 
 test.describe('authored cafe workflows', () => {
     // Full artwork fixture I/O and a complete story tour share this workflow budget.
-    test.setTimeout(60_000);
+    test.setTimeout(process.env.CI ? 180_000 : 60_000);
 
     for (const first of [0, 1]) {
         for (const letter of [0, 1]) {

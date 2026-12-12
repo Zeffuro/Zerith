@@ -367,6 +367,32 @@ test('Android menu icon and picture gutters work around rotation and choices', a
     await touch.detach();
 });
 
+test('holding Game menu restores focus whether the timer or release opens pause', async ({ page }) => {
+    await setup(page, { android: true });
+    await start(page);
+    const menu = page.getByRole('button', { exact: true, name: 'Game menu' });
+    const resume = shell(page).getByRole('button', { exact: true, name: 'Resume' });
+    const touch = await page.context().newCDPSession(page);
+    const rect = await menu.boundingBox();
+    const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    for (const delayed of [false, true]) {
+        await page.locator('canvas').focus();
+        if (delayed) await page.evaluate(() => {
+            const schedule = globalThis.setTimeout;
+            globalThis.setTimeout = (callback, delay, ...args) => schedule(callback, delay === 550 ? 60_000 : delay, ...args);
+        });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [center], timestamp: Date.now() / 1000 - 1 });
+        if (delayed) await expect(shell(page)).toBeHidden();
+        else await expect(resume).toBeVisible();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await expect(resume).toBeFocused();
+        await resume.click();
+        await expect(menu).toBeFocused();
+        await expect(dialogue(page)).toHaveCount(1);
+    }
+    await touch.detach();
+});
+
 test('player button art preserves labels and uses each fallback while custom images load or fail', async ({ page }) => {
     const backRequested = Promise.withResolvers();
     const failBack = Promise.withResolvers();

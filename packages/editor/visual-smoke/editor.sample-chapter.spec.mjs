@@ -207,7 +207,7 @@ async function setInstantText(page) {
 }
 
 test('opens the sample chapter in Editor and plays both routes from its exported ZIP', async ({ page }, testInfo) => {
-    test.setTimeout(150_000);
+    test.setTimeout(process.env.CI ? 300_000 : 150_000);
     useTimeouts(page);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));

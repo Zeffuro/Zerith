@@ -102,6 +102,11 @@ export function installPlayerShellInput(options: {
         event.preventDefault();
         event.stopImmediatePropagation();
     };
+    const openFromHold = (menu?: HTMLButtonElement) => {
+        suppressTouchClick = true;
+        menu?.focus({ preventScroll: true });
+        open();
+    };
     const beginTouch = (event: PointerEvent, surface: HTMLElement, menu?: HTMLButtonElement) => {
         if (activeTouch || !event.isPrimary) return;
         const touch = { advance: canAdvanceTouch(), cancelled: false, gesture: trackTouch(event), held: false, menu };
@@ -110,8 +115,7 @@ export function installPlayerShellInput(options: {
         touchTimer = setTimeout(() => {
             if (isOpen()) return;
             touch.held = true;
-            suppressTouchClick = true;
-            open();
+            openFromHold(touch.menu);
         }, TOUCH_HOLD_MS);
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -126,7 +130,10 @@ export function installPlayerShellInput(options: {
         if (isOpen() || event.pointerType !== 'touch') return;
         if (event.target === touchStage) onPointerDown(event);
         else if (event.target instanceof HTMLButtonElement && event.target.classList.contains('zerith-story-menu')
-            && gameplayControls?.contains(event.target)) beginTouch(event, event.target, event.target);
+            && gameplayControls?.contains(event.target)) {
+            event.preventDefault();
+            beginTouch(event, event.target, event.target);
+        }
     };
     const onPointerMove = (event: PointerEvent) => {
         if (activeTouch?.gesture.pointerId !== event.pointerId || activeTouch.held) return;
@@ -151,10 +158,7 @@ export function installPlayerShellInput(options: {
                     touch.menu.click();
                 }
             } else if (touch.advance && canAdvanceTouch()) next();
-        } else {
-            suppressTouchClick = true;
-            open();
-        }
+        } else openFromHold(touch.menu);
     };
     let frame = 0;
     let buttons: boolean[] = [];

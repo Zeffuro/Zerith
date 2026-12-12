@@ -90,6 +90,41 @@ jobs:
       - name: Native regression tests
         run: cargo test --manifest-path packages/editor/src-tauri/Cargo.toml --locked
 
+  browser:
+    name: Browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          cache: npm
+          node-version: 26
+
+      - name: Install
+        run: npm ci
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright editor smoke
+        id: browser-smoke
+        run: npm run test:visual:ci -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: Browser failure diagnostics
+        if: ${{ failure() && steps.browser-smoke.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-failure-diagnostics-${{ matrix.shard }}
+          path: test-results/playwright/
+          retention-days: 7
+
   verify:
     runs-on: ubuntu-latest
     steps:
@@ -148,15 +183,11 @@ jobs:
         id: placement-smoke
         run: npx playwright test editor.stage-placement.spec.mjs
 
-      - name: Playwright editor smoke
-        id: browser-smoke
-        run: npm run test:visual:ci
-
-      - name: Browser failure diagnostics
-        if: ${{ failure() && (steps.placement-smoke.outcome == 'failure' || steps.browser-smoke.outcome == 'failure') }}
+      - name: Placement failure diagnostics
+        if: ${{ failure() && steps.placement-smoke.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: browser-failure-diagnostics
+          name: placement-failure-diagnostics
           path: test-results/playwright/
           retention-days: 7
 
