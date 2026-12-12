@@ -9,7 +9,8 @@ const MANIFEST: &str = "{ \"scenes\": { \"start\": \"scene.zerith\" } }\n";
 const ASSET: &[u8] = &[0xff, 0, 52, 17, 0x80];
 
 fn fixture() -> tempfile::TempDir {
-    let project = tempfile::tempdir().unwrap();
+    let parent = std::env::temp_dir().canonicalize().unwrap();
+    let project = tempfile::tempdir_in(parent).unwrap();
     let root = project.path();
     fs::create_dir_all(root.join("assets/next")).unwrap();
     fs::write(root.join("assets/first.wav"), ASSET).unwrap();

@@ -374,10 +374,13 @@ mod tests {
         let callback_root = root.clone();
         let mut watcher = RecommendedWatcher::new(
             move |event: notify::Result<Event>| {
-                let changes = match event {
-                    Ok(event) => project_event_changes(&callback_root, &event),
+                let changes = match &event {
+                    Ok(event) => project_event_changes(&callback_root, event),
                     Err(_) => Some(Changes::Unknown),
                 };
+                if changes == Some(Changes::Unknown) {
+                    eprintln!("Full invalidation from watcher: {event:?}");
+                }
                 if let Some(changes) = changes {
                     let _ = tx.send(changes);
                 }
@@ -386,13 +389,30 @@ mod tests {
         )
         .unwrap();
         watcher.watch(&root, RecursiveMode::Recursive).unwrap();
+        // FSEvents can still deliver fixture creation events after watch() returns.
+        let quiet_window = Duration::from_millis(250);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        std::fs::write(scenes.join("ready.zerith"), "ready").unwrap();
+        let mut ready = false;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                remaining >= quiet_window,
+                "Watcher did not settle after setup"
+            );
+            match rx.recv_timeout(quiet_window) {
+                Ok(changes) => ready |= Some(changes) == paths(&["scenes/ready.zerith"]),
+                Err(mpsc::RecvTimeoutError::Timeout) if ready => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(error) => panic!("Watcher stopped during setup: {error}"),
+            }
+        }
         write_atomic_bytes(&destination, b"updated", Some("original"), false).unwrap();
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)).ok(),
             paths(&["scenes/scene.zerith"])
         );
         let start = Instant::now();
-        let quiet_window = Duration::from_millis(250);
         while let Ok(changes) = rx.recv_timeout(quiet_window.saturating_sub(start.elapsed())) {
             assert_eq!(Some(changes), paths(&["scenes/scene.zerith"]));
         }
